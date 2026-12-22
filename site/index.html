@@ -1,14 +1,89 @@
 <!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Explore AgentKernel's governed AI execution lifecycle in a browser-only simulation."><title>AgentKernel — Governed AI execution</title><link rel="stylesheet" href="style.css"><script src="demo.js" defer></script></head>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark light">
+  <title>AgentKernel | Interactive sandbox</title>
+  <meta name="description" content="Configure agent capabilities, govern workflow executions and review recorded actions.">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./sandbox.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
 <body>
-<header><a class="brand" href="./"><span class="mark">ak.</span> AgentKernel</a><nav><a href="https://github.com/abhishekpatil1795/AgentKernel">Source code</a><a href="https://github.com/abhishekpatil1795/AgentKernel/blob/main/docs/security-audit-0.3.0.md">Security report</a></nav></header>
-<main>
-<section class="hero"><p class="eyebrow">Open source engineering project · v0.3.0</p><h1>Autonomy,<br><em>with boundaries.</em></h1><p class="intro">AgentKernel coordinates AI workflows with capability authorization, durable execution, approval gates, credit budgets and auditable outcomes.</p><a class="primary" href="#demo">Explore execution demo</a> <a class="secondary" href="https://github.com/abhishekpatil1795/AgentKernel#run-on-windows">Run the real kernel locally ↗</a></section>
-<section id="demo" class="demo"><div class="heading"><div><p class="eyebrow">Interactive simulation</p><h2>Governed execution</h2></div><p class="subtle">Browser-only · synthetic data<br>No backend or external effects</p></div>
-<div class="demo-grid"><div class="workspace"><div class="panel-head"><span>Invoice review workflow</span><span class="status" id="status">Ready</span></div><div class="pipeline"><div class="step" id="document"><span>01</span><div><strong>Inspect document</strong><small>Registered capability · 1 credit</small></div><span class="state">Ready</span></div><div class="step" id="model"><span>02</span><div><strong>Mock model analysis</strong><small>Registered capability · 3 credits</small></div><span class="state">Ready</span></div><div class="step" id="invoice"><span>03</span><div><strong>Record synthetic invoice</strong><small>Approval required · 1 credit</small></div><span class="state">Ready</span></div></div>
-<div class="controls"><label for="scenario">Scenario</label><select id="scenario"><option value="normal">Approval required</option><option value="deny">Capability denied</option><option value="budget">Insufficient budget</option></select><button id="start">Start run</button><button class="outline" id="reset">Reset</button></div><div id="approval" hidden><p>Approve this simulated action as the approver?</p><button id="approve">Approve</button><button class="outline" id="reject">Reject</button></div></div>
-<div class="side"><div class="metric"><small>Synthetic credits consumed</small><div><strong id="credits">0</strong> <span id="limit">/ 5</span></div></div><div class="history"><h3>Execution events</h3><ol id="events" aria-live="polite"><li>Choose a scenario to start.</li></ol></div></div></div></section>
-<section class="architecture"><p class="eyebrow">System design</p><h2>Control at every boundary.</h2><div class="arch"><div><strong>Control plane</strong><small>FastAPI · tenant sessions</small></div><span aria-hidden="true">→</span><div><strong>Durable state</strong><small>SQLite WAL · leases</small></div><span aria-hidden="true">→</span><div><strong>Trusted workers</strong><small>Policy · approval · budget</small></div></div><div class="evidence"><article><strong>27</strong><p>Local regression tests passed</p></article><article><strong>8</strong><p>Scripted demo checks passed</p></article><article><strong>9</strong><p>Dashboard views</p></article></div><p class="subtle">Recorded v0.3.0 local evidence. Not production-ready; only built-in mock tools, no public API or real payments.</p><a href="https://github.com/abhishekpatil1795/AgentKernel/blob/main/docs/architecture.md">Read detailed architecture ↗</a></section>
-</main><footer>AgentKernel · Local reference release <a href="https://github.com/abhishekpatil1795/AgentKernel">GitHub ↗</a></footer>
-</body></html>
+  <a class="skip-link" id="skip-link" href="#auth-form">Skip to content</a>
+  <div id="auth-screen" class="auth-screen">
+    <section class="auth-copy">
+      <div class="brand auth-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Agent<span class="brand-accent">Kernel</span><small>Control plane</small></span></div>
+      <div class="auth-intro">
+        <h1>Trust the execution.<br>Not the request.</h1>
+        <p>Define what agents can do, approve sensitive actions, and inspect the recorded execution of every workflow.</p>
+        <div class="auth-feature"><div><strong>Policy at the tool boundary</strong><small>Default-deny capability enforcement</small></div></div>
+        <div class="auth-feature"><div><strong>Durable workflow state</strong><small>Persistent steps and worker leases</small></div></div>
+        <div class="auth-feature"><div><strong>Traceable operations</strong><small>Approval decisions, budgets and audit events</small></div></div>
+      </div>
+      <div class="auth-footer">AgentKernel / Public sandbox · No external effects</div>
+    </section>
+    <main class="auth-pane" aria-label="Account access">
+      <div class="auth-top"><button class="icon-button" data-action="theme" aria-label="Toggle color theme" title="Toggle color theme">Dark mode</button></div>
+      <div class="auth-card">
+        <noscript><p class="form-error">JavaScript is required for secure workspace access.</p></noscript>
+        <h2 id="auth-title">Sign in</h2>
+        <p id="auth-subtitle" class="muted">Connect to your organization’s control plane.</p>
+        <div class="auth-tabs" aria-label="Authentication method">
+          <button id="login-mode" type="button" data-action="auth-mode" data-mode="login" class="selected">Sign in</button>
+          <button id="register-mode" type="button" data-action="auth-mode" data-mode="register">Sign up</button>
+        </div>
+        <form id="auth-form" method="post">
+          <label for="organization">Organization</label><input id="organization" name="organization" required autocomplete="off" maxlength="40" placeholder="demo">
+          <label for="username">Username</label><input id="username" name="username" required autocomplete="off" maxlength="40" placeholder="owner">
+          <label for="password">Public demo access code</label><input id="password" name="password" type="text" readonly value="demo-only-123" autocomplete="off">
+          <div class="form-error" id="auth-error" role="alert" hidden></div>
+          <button class="primary auth-submit" type="submit" id="auth-submit">Sign in</button>
+        </form>
+        <div class="sandbox-quick"><button class="secondary" type="button" id="quick-owner">Try demo owner</button><button class="secondary" type="button" id="quick-approver">Try demo approver</button></div>
+        <p class="form-note">No personal data or real password needed. Actions are simulated in this browser tab.</p>
+      </div>
+    </main>
+  </div>
+
+  <div id="app-screen" class="app-shell" hidden>
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Agent<span class="brand-accent">Kernel</span><small>Control plane</small></span></div>
+      <div class="workspace-card"><span class="org-avatar" id="org-avatar">A</span><div><strong id="organization-label">Organization</strong><small id="role-label">Workspace</small></div></div>
+      <nav id="navigation" aria-label="Main navigation">
+        <div class="nav-section">Operate</div>
+        <button data-page="overview" class="nav-item active">Overview</button>
+        <button data-page="agents" class="nav-item">Agents</button>
+        <button data-page="workflows" class="nav-item">Workflows</button>
+        <button data-page="runs" class="nav-item">Executions</button>
+        <div class="nav-section">Govern</div>
+        <button data-page="approvals" class="nav-item">Approvals <span id="approval-count" class="nav-badge" hidden></span></button>
+        <button data-page="policies" class="nav-item">Policies</button>
+        <button data-page="audit" class="nav-item">Audit log</button>
+        <div class="nav-section">Infrastructure</div>
+        <button data-page="workers" class="nav-item">Workers</button>
+        <button data-page="settings" class="nav-item">Settings</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="health"><span id="health-dot" class="health-dot" aria-hidden="true"></span><div><strong id="health-label">Checking API</strong><small>Simulation status</small></div></div>
+        <button class="nav-item sign-out" data-action="logout">Log out</button>
+      </div>
+    </aside>
+    <main id="main" class="main" tabindex="-1">
+      <header class="topbar">
+        <div class="breadcrumb"><button class="icon-button menu-button" data-action="menu" aria-label="Toggle navigation" aria-expanded="false">Menu</button><span>Sandbox</span><span class="crumb-separator">/</span><strong id="breadcrumb-title">Overview</strong></div>
+        <div class="top-actions"><span class="update-label" id="last-updated">Not refreshed</span><button class="icon-button" data-action="refresh" title="Refresh data" aria-label="Refresh data">Refresh</button><button class="icon-button" data-action="theme" title="Toggle color theme" aria-label="Toggle color theme">Dark mode</button><span class="user-avatar" id="user-avatar" title="Signed in">A</span></div>
+      </header>
+      <div class="sandbox-banner">Browser-only sandbox — no real credentials, backend, model calls or financial effects. <a href="https://github.com/abhishekpatil1795/AgentKernel">Source &amp; local setup</a></div><div id="page" class="page"></div>
+    </main>
+  </div>
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-header"><h2 id="dialog-title"></h2><button class="icon-button" data-action="close-dialog" aria-label="Close dialog">Close</button></div>
+    <div id="dialog-body"></div>
+  </dialog>
+</body>
+</html>

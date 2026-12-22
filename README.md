@@ -4,7 +4,7 @@
 
 A security-first Python reference kernel for registering capabilities, orchestrating durable workflows, enforcing policy and credit limits, and recording auditable outcomes.
 
-[Interactive showcase (GitHub Pages deployment target)](https://abhishekpatil1795.github.io/AgentKernel/) · [Architecture](docs/architecture.md) · [Security assessment](docs/security-audit-0.3.0.md) · [Run locally](#run-on-windows) · [CI](https://github.com/abhishekpatil1795/AgentKernel/actions)
+[Live interactive sandbox](https://abhishekpatil1795.github.io/AgentKernel/) · [Architecture](docs/architecture.md) · [Security assessment](docs/security-audit-0.3.0.md) · [Run locally](#run-on-windows) · [CI](https://github.com/abhishekpatil1795/AgentKernel/actions)
 
 ![Python](https://img.shields.io/badge/Python-3.12%2B-306998?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-control%20plane-009688?logo=fastapi&logoColor=white)
@@ -12,7 +12,7 @@ A security-first Python reference kernel for registering capabilities, orchestra
 ![Version](https://img.shields.io/badge/release-v0.3.0-574C42)
 ![Verification](https://img.shields.io/badge/local%20tests-27%20passed-387A54)
 
-> Local reference release, not production infrastructure. Model calls, credits and invoice effects are simulated. The public showcase is a browser-only demonstration; it does not expose or connect to the backend.
+> Local reference release, not production infrastructure. Model calls, credits and invoice effects are simulated. The public sandbox reproduces all nine dashboard screens, sign-in/sign-up/logout, light/dark themes, workflow creation, simulated policy and approvals, budget controls, audit history and JSON export. Use **Try demo owner** or **Try demo approver**. The sandbox uses a fixed public demo code and tab-local fictional records; it is not real authentication and never connects to the backend. [Sandbox security review](docs/sandbox-security-review.md).
 
 ## Architecture at a glance
 
