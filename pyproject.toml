@@ -10,6 +10,6 @@ agentkernel = "agentkernel.cli:main"
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 [tool.setuptools.package-data]
-agentkernel = ["schema.sql","static/*"]
+agentkernel = ["schema.sql","schema-postgres.sql","static/*"]
 [tool.setuptools.packages.find]
 include = ["agentkernel*"]

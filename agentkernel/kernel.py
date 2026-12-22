@@ -25,6 +25,7 @@ def decoded(r:dict,fields:tuple[str,...])->dict:
 def create_agent(s:Store,p:Principal,data:Agent)->dict:
     owner(p)
     with s.tx() as db:
+        if getattr(s,"hosted",False) and db.execute("SELECT count(*) FROM agents WHERE tenant_id=?",(p.tenant_id,)).fetchone()[0]>=50: raise DomainError(429,"Hosted demo agent limit reached")
         version=db.execute("SELECT coalesce(max(version),0)+1 FROM agents WHERE tenant_id=? AND name=?",(p.tenant_id,data.name)).fetchone()[0]
         a={"id":id_(),"version":version,**data.model_dump()}
         db.execute("INSERT INTO agents VALUES(?,?,?,?,?,?)",(p.tenant_id,a["id"],a["name"],version,canonical(a["capabilities"]),canonical(a["providers"])))
@@ -34,6 +35,7 @@ def create_agent(s:Store,p:Principal,data:Agent)->dict:
 def create_workflow(s:Store,p:Principal,data:Workflow)->dict:
     owner(p)
     with s.tx() as db:
+        if getattr(s,"hosted",False) and db.execute("SELECT count(*) FROM workflows WHERE tenant_id=?",(p.tenant_id,)).fetchone()[0]>=50: raise DomainError(429,"Hosted demo workflow limit reached")
         row(db,"SELECT id FROM agents WHERE tenant_id=? AND id=?",(p.tenant_id,data.agent_id))
         version=db.execute("SELECT coalesce(max(version),0)+1 FROM workflows WHERE tenant_id=? AND name=?",(p.tenant_id,data.name)).fetchone()[0]
         w={"id":id_(),"version":version,**data.model_dump()}
@@ -50,6 +52,7 @@ def submit(s:Store,p:Principal,wid:str,data:RunRequest,key:str)->dict:
         if previous:
             if previous["request_hash"]!=signature: raise DomainError(409,"Idempotency key used with different request")
             return public_run(previous)
+        if getattr(s,"hosted",False) and db.execute("SELECT count(*) FROM runs WHERE tenant_id=?",(t,)).fetchone()[0]>=100: raise DomainError(429,"Hosted demo run limit reached")
         w=row(db,"SELECT * FROM workflows WHERE tenant_id=? AND id=?",(t,wid))
         active=db.execute("SELECT count(*) FROM runs WHERE tenant_id=? AND status NOT IN ('COMPLETED','FAILED','CANCELLED')",(t,)).fetchone()[0]
         if active>=1000: raise DomainError(429,"Tenant active-run limit reached")

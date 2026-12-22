@@ -50,6 +50,8 @@ def register(store:Store,org:str,username:str,password:str)->dict:
     pw=password_hash(password)
     try:
         with store.tx() as db:
+            if getattr(store,"hosted",False) and db.execute("SELECT count(*) FROM tenants").fetchone()[0]>=100:
+                raise DomainError(429,"Hosted demo workspace limit reached")
             db.execute("INSERT INTO tenants(id,name) VALUES(?,?)",(t,org.casefold()))
             db.execute("INSERT INTO users VALUES(?,?,?,?,?)",(t,u,username.casefold(),pw,"owner"))
             audit(db,t,"tenant.created",actor=u)
@@ -96,6 +98,8 @@ def add_member(store:Store,p:Principal,username:str,password:str)->dict:
     owner(p); u=id_(); pw=password_hash(password)
     try:
         with store.tx() as db:
+            if getattr(store,"hosted",False) and db.execute("SELECT count(*) FROM users WHERE tenant_id=?",(p.tenant_id,)).fetchone()[0]>=20:
+                raise DomainError(429,"Hosted demo member limit reached")
             db.execute("INSERT INTO users VALUES(?,?,?,?,?)",(p.tenant_id,u,username.casefold(),pw,"approver"))
             audit(db,p.tenant_id,"member.created",actor=p.user_id,member_id=u)
     except sqlite3.IntegrityError as exc:

@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: agentkernel-cloud-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-cloud.txt
+    startCommand: uvicorn agentkernel.cloud:app --host 0.0.0.0 --port $PORT --no-proxy-headers --limit-concurrency 32
+    healthCheckPath: /api/v1/health/ready
+    autoDeployTrigger: off
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: PYTHON_VERSION
+        value: 3.12.10

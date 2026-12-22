@@ -19,17 +19,30 @@ from .contracts import Agent,Budget,Credentials,Member,Policy,RunRequest,Workflo
 from .kernel import create_agent,create_workflow,submit,detail,public_run,decoded,set_policy,cancel,decide
 from .store import Store,DomainError,row,rows,audit,verify_audit
 
-def create_app(store:Store|None=None)->FastAPI:
+def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     s=store or Store()
     @asynccontextmanager
     async def lifespan(_):
         s.initialize()
-        yield
+        if not hosted_origin:
+            yield
+            return
+        from .cloud_worker import start_worker
+        stop, thread = start_worker(s)
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=12)
     app=FastAPI(title="AgentKernel",version="0.3.0",description="Single-host secure mock execution kernel. No external effects.",lifespan=lifespan)
     app.state.store=s
     app.add_middleware(BoundedBody)
     # testserver is reserved for explicit injected test stores.
-    app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1']+(['testserver'] if store is not None else []),www_redirect=False)
+    allowed_hosts = ['localhost','127.0.0.1']+(['testserver'] if store is not None else [])
+    if hosted_origin:
+        from urllib.parse import urlsplit
+        allowed_hosts = [urlsplit(hosted_origin).hostname]
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=allowed_hosts,www_redirect=False)
     prefix="/api/v1"
     attempts:dict[str,deque]=defaultdict(deque)
     limiter_lock=threading.Lock()
@@ -53,7 +66,7 @@ def create_app(store:Store|None=None)->FastAPI:
     async def security_headers(request:Request,call_next):
         request.state.request_id=uuid4().hex
         origin=request.headers.get("origin")
-        if request.method in WRITE_METHODS and origin is not None and origin.lower()!=f"{request.url.scheme}://{request.headers.get('host','')}".lower():
+        if request.method in WRITE_METHODS and origin is not None and origin.lower()!=(hosted_origin or f"{request.url.scheme}://{request.headers.get('host','')}").lower():
             response=JSONResponse({"title":"Cross-origin write rejected","status":403},status_code=403)
         elif request.method=="POST" and request.url.path.rstrip("/") in {prefix+"/auth/login",prefix+"/auth/register"}:
             try:
@@ -66,6 +79,8 @@ def create_app(store:Store|None=None)->FastAPI:
         else:
             response=await call_next(request)
         response.headers["X-Request-ID"]=request.state.request_id
+        if hosted_origin:
+            response.headers["Strict-Transport-Security"]="max-age=31536000"
         response.headers["X-Content-Type-Options"]="nosniff"
         response.headers["Referrer-Policy"]="no-referrer"
         response.headers["X-Frame-Options"]="DENY"
@@ -217,12 +232,18 @@ def create_app(store:Store|None=None)->FastAPI:
     @app.get(prefix+"/health/ready")
     def ready():
         with s.read() as db: db.execute("SELECT count(*) FROM tenants").fetchone()
-        return {"status":"ready","storage":"sqlite","mode":"local-mock"}
+        return {"status":"ready","storage":"postgresql" if hosted_origin else "sqlite","mode":"hosted-synthetic" if hosted_origin else "local-mock"}
 
     static=Path(__file__).with_name("static")
     app.mount("/static",StaticFiles(directory=static),name="static")
     @app.get("/",include_in_schema=False)
-    def index():return FileResponse(static/"index.html")
+    def index():
+        if not hosted_origin:
+            return FileResponse(static/"index.html")
+        from fastapi.responses import HTMLResponse
+        content=(static/"index.html").read_text(encoding="utf-8")
+        content=content.replace("AgentKernel / Local reference implementation","AgentKernel / Hosted synthetic demo").replace("Connect to your organization's control plane.","Use fictional data only. Never reuse a real password.").replace("New here? Create a workspace to start configuring agent capabilities and workflows.","Hosted portfolio demo: execution and finance effects are synthetic. Use fictional usernames and a unique demo password.")
+        return HTMLResponse(content)
     return app
 
 app=create_app()

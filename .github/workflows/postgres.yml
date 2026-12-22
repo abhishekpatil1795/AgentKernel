@@ -1,0 +1,30 @@
+name: PostgreSQL cloud candidate verification
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: kernel_test
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: kernel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kernel_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      AGENTKERNEL_TEST_POSTGRES: postgresql://kernel_test:disposable_ci_only@localhost:5432/kernel_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-cloud.txt
+      - run: python -m unittest discover -s tests -p test_postgres.py -v
