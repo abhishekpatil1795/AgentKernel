@@ -4,17 +4,34 @@
 
 A security-first Python reference kernel for registering capabilities, orchestrating durable workflows, enforcing policy and credit limits, and recording auditable outcomes.
 
-[Live interactive sandbox](https://abhishekpatil1795.github.io/AgentKernel/) · [Architecture](docs/architecture.md) · [Security assessment](docs/security-audit-0.3.0.md) · [Run locally](#run-on-windows) · [CI](https://github.com/abhishekpatil1795/AgentKernel/actions)
+[**Live hosted demo — Render + Neon**](https://agentkernel-cloud-demo.onrender.com/) · [Browser-only sandbox](https://abhishekpatil1795.github.io/AgentKernel/) · [Architecture](docs/architecture.md) · [Security assessment](docs/security-audit-0.3.0.md) · [Run locally](#run-on-windows) · [CI](https://github.com/abhishekpatil1795/AgentKernel/actions)
 
 ![Python](https://img.shields.io/badge/Python-3.12%2B-306998?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-control%20plane-009688?logo=fastapi&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-local-003B57?logo=sqlite&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?logo=postgresql&logoColor=white)
 ![Version](https://img.shields.io/badge/release-v0.3.0-574C42)
 ![Verification](https://img.shields.io/badge/local%20tests-27%20passed-387A54)
 
 > Local reference release, not production infrastructure. Model calls, credits and invoice effects are simulated. The public sandbox reproduces all nine dashboard screens, sign-in/sign-up/logout, light/dark themes, workflow creation, simulated policy and approvals, budget controls, audit history and JSON export. Use **Try demo owner** or **Try demo approver**. The sandbox uses a fixed public demo code and tab-local fictional records; it is not real authentication and never connects to the backend. [Sandbox security review](docs/sandbox-security-review.md).
 
-## Architecture at a glance
+## Hosted demo
+
+**[Open AgentKernel](https://agentkernel-cloud-demo.onrender.com/)** — create a fictional workspace, sign in, toggle light/dark mode, provision a synthetic workflow and inspect its execution. All account and workflow state is persisted in a dedicated Neon PostgreSQL database. A free Render web service serves the console and runs a co-located synthetic worker. Free services may sleep; allow time for a cold start. Use fictional data and a unique demo password. No live model calls or financial effects occur.
+
+```mermaid
+flowchart LR
+  U[Developer / approver] -->|HTTPS| R[Render: FastAPI and console]
+  R --> G[Authentication and policy gate]
+  G --> W[Synthetic worker loop]
+  R -->|TLS| N[(Neon PostgreSQL)]
+  W -->|TLS| N
+  N --> A[Persisted execution and audit history]
+```
+
+[Readiness endpoint](https://agentkernel-cloud-demo.onrender.com/api/v1/health/ready) · [Cloud deployment and verification](docs/cloud-deployment.md) · [PostgreSQL CI](https://github.com/abhishekpatil1795/AgentKernel/actions/runs/50981629989)
+
+## Local architecture at a glance
 
 ```mermaid
 flowchart LR
@@ -195,13 +212,13 @@ Configuration supplied; **not executed or validated** in the build environment (
 
 ## Known limits
 
-- The reference backend is single-host SQLite, not PostgreSQL, Redis, Temporal or a distributed broker. It serializes writers and claim scans may become expensive; no fair tenant scheduler or multi-host guarantees.
+- The local backend uses single-host SQLite. The hosted profile uses PostgreSQL with a serialized writer lock and one co-located worker loop; neither is a distributed production scheduler. Claim scans may become expensive; no fair tenant scheduler or multi-host guarantees.
 - The models and ledger are synthetic. Model fallback is deterministic, no real provider signatures/usage, privacy routing, circuit breakers or streaming.
 - Only three registered static capabilities; no arbitrary code/sandbox, dynamic agent tool selection, external effects, memory, realtime tracing, webhook, event streaming, external audit anchoring, or genuine compliance posture.
-- Simple role sessions, owner-provisioned approver credentials, per-session logout revocation, but no enterprise OIDC/MFA or tenant identity integration. No general production traffic rate limiting, TLS or edge security. Bind locally only.
+- Simple role sessions, owner-provisioned approver credentials, per-session logout revocation, but no enterprise OIDC/MFA or tenant identity integration. The local profile must bind locally only; the hosted profile has HTTPS, same-origin controls, bounded requests and demo resource limits. These are not comprehensive production abuse controls.
 - The dashboard is dependency-free HTML/CSS/JavaScript, not Next.js/React. Backend lists are bounded rather than paginated. Live data refresh uses polling.
-- CI configuration exists but hosted CI, Docker images and other deployment configurations were not run here. The public showcase is static; backend deployment is deliberately local-only.
-- No exactly-once claim for external effects. This local demo ledger guarantees consistency only within its SQLite transaction and application trust boundary.
+- GitHub Actions passed local and hosted PostgreSQL regression checks on the deployed candidate. The live hosted demo was smoke-tested against actual Render and Neon services; the static Pages sandbox remains available. Docker images remain unverified.
+- No exactly-once claim for external effects. The demo ledger guarantees consistency only within its database transaction and application trust boundary.
 
 ## Repository
 
