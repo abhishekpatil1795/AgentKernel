@@ -1,0 +1,31 @@
+{
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "mode": "direct kernel calls; SQLite WAL, single host, one tenant, synthetic one-step workflows; threads (not network workers)",
+  "requested": 100,
+  "completed": 100,
+  "workers": 4,
+  "errors": 0,
+  "submit_seconds": 0.0506,
+  "execute_seconds": 0.1577,
+  "execution_throughput_runs_per_second": 634.16,
+  "submission_latency": {
+    "p50_ms": 0.482,
+    "p95_ms": 0.622,
+    "p99_ms": 0.707
+  },
+  "claim_execute_commit_latency": {
+    "p50_ms": 1.488,
+    "p95_ms": 20.223,
+    "p99_ms": 131.503
+  },
+  "credited_spend": 100,
+  "reserved": 0,
+  "limitations": "Not an HTTP benchmark, not real AI calls, no remote services. Does not establish production capacity.",
+  "visible_hardware": {
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpu_count": 9,
+    "memory_gib_approx": 9.7,
+    "note": "shared sandbox, resource contention unknown"
+  }
+}

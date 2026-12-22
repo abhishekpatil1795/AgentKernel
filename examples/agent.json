@@ -1,0 +1,5 @@
+{
+  "name": "Invoice safety assistant",
+  "capabilities": ["model.generate", "document.inspect", "finance.record"],
+  "providers": ["mock-primary", "mock-backup"]
+}

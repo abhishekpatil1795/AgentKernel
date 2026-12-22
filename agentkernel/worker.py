@@ -1,0 +1,45 @@
+"""Separate trusted worker process. Kill/restart safe for built-in simulated tools."""
+from __future__ import annotations
+import argparse
+import json
+import logging
+import os
+import signal
+import time
+from .kernel import claim,execute,finish
+from .store import Store,id_
+
+def work(store:Store,worker_id:str,lease:float,poll:float,delay:float=0,once:bool=False)->None:
+    stopped=False
+    def stop(*_):
+        nonlocal stopped
+        stopped=True
+    signal.signal(signal.SIGTERM,stop)
+    signal.signal(signal.SIGINT,stop)
+    while not stopped:
+        c=claim(store,worker_id,lease)
+        if c:
+            print(json.dumps({"event":"claimed","worker":worker_id,"run_id":c.run_id,"step":c.key,"fence":c.fence}),flush=True)
+            if delay: time.sleep(delay)
+            try:
+                result=execute(c)
+            except (ValueError,RuntimeError):
+                finish(store,c,None,"Mock execution failed")
+            else: finish(store,c,result)
+        elif not once: time.sleep(poll)
+        if once:break
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--db",default=None)
+    p.add_argument("--id",default=None)
+    p.add_argument("--lease",type=float,default=10)
+    p.add_argument("--poll",type=float,default=.2)
+    p.add_argument("--delay",type=float,default=0,help="Local fault-injection delay before execution")
+    p.add_argument("--once",action="store_true")
+    a=p.parse_args()
+    if not 0<a.lease<=600 or not .01<=a.poll<=60 or not 0<=a.delay<=60: p.error("Invalid timing limits")
+    s=Store(a.db);s.initialize()
+    work(s,a.id or f"worker-{id_()[:8]}",a.lease,a.poll,a.delay,a.once)
+
+if __name__=="__main__": main()

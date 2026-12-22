@@ -1,0 +1,31 @@
+# Optional local reference configuration. Not tested here (Docker unavailable).
+services:
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      AGENTKERNEL_DB: /app/data/agentkernel.db
+    volumes:
+      - kernel_data:/app/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  worker:
+    build: .
+    command: ["python","-m","agentkernel.worker"]
+    environment:
+      AGENTKERNEL_DB: /app/data/agentkernel.db
+    volumes:
+      - kernel_data:/app/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  kernel_data:

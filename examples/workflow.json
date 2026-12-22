@@ -1,0 +1,9 @@
+{
+  "name": "Invoice review",
+  "agent_id": "REPLACE_WITH_AGENT_ID",
+  "nodes": [
+    {"key": "inspect", "capability": "document.inspect", "args": {"text": "Synthetic invoice INV-001 total 100 credits"}, "depends_on": []},
+    {"key": "analyze", "capability": "model.generate", "args": {"prompt": "Summarize the synthetic invoice", "simulate_failure": true}, "depends_on": []},
+    {"key": "record", "capability": "finance.record", "args": {"reference": "INV-001", "amount": 100}, "depends_on": ["inspect", "analyze"]}
+  ]
+}

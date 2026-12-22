@@ -1,0 +1,38 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "check": "tenant isolation and idempotent submission",
+      "run_id": "5ca7a66c3f5c4dcb8e11ff20fed7aa9c"
+    },
+    {
+      "check": "worker killed during lease",
+      "step": "inspect",
+      "attempt": 1
+    },
+    {
+      "check": "worker recovery and authorized mock fallback",
+      "seconds": 1.667
+    },
+    {
+      "check": "independent role approval and settlement",
+      "spent": 5
+    },
+    {
+      "check": "recorded replay",
+      "event_count": 17
+    },
+    {
+      "check": "unauthorized action blocked"
+    },
+    {
+      "check": "budget exhaustion blocked"
+    },
+    {
+      "check": "audit chain valid",
+      "valid": true
+    }
+  ],
+  "duration_seconds": 3.129,
+  "mode": "local SQLite WAL with real worker processes and mock tools"
+}

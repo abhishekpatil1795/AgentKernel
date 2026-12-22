@@ -1,0 +1,228 @@
+"""FastAPI control plane. Local trusted deployment; bind to loopback by default."""
+from __future__ import annotations
+import logging
+import json
+import time
+import threading
+from collections import defaultdict,deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from uuid import uuid4
+from fastapi import FastAPI, Depends, Header, Request, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from .security import BoundedBody,WRITE_METHODS
+from .auth import Principal,add_member,login,logout,owner,register,resolve
+from .contracts import Agent,Budget,Credentials,Member,Policy,RunRequest,Workflow
+from .kernel import create_agent,create_workflow,submit,detail,public_run,decoded,set_policy,cancel,decide
+from .store import Store,DomainError,row,rows,audit,verify_audit
+
+def create_app(store:Store|None=None)->FastAPI:
+    s=store or Store()
+    @asynccontextmanager
+    async def lifespan(_):
+        s.initialize()
+        yield
+    app=FastAPI(title="AgentKernel",version="0.3.0",description="Single-host secure mock execution kernel. No external effects.",lifespan=lifespan)
+    app.state.store=s
+    app.add_middleware(BoundedBody)
+    # testserver is reserved for explicit injected test stores.
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1']+(['testserver'] if store is not None else []),www_redirect=False)
+    prefix="/api/v1"
+    attempts:dict[str,deque]=defaultdict(deque)
+    limiter_lock=threading.Lock()
+
+    def auth_limit(request:Request):
+        client=request.client.host if request.client else "local"
+        now=time.monotonic()
+        with limiter_lock:
+            if client not in attempts and len(attempts)>=1000:
+                # Reclaim inactive keys before rejecting a newly seen client.
+                for key in list(attempts):
+                    if not attempts[key] or attempts[key][-1]<now-60:
+                        del attempts[key]
+                if len(attempts)>=1000: raise DomainError(429,"Local authentication rate limit")
+            q=attempts[client]
+            while q and q[0]<now-60:q.popleft()
+            if len(q)>=30:raise DomainError(429,"Too many authentication attempts")
+            q.append(now)
+
+    @app.middleware("http")
+    async def security_headers(request:Request,call_next):
+        request.state.request_id=uuid4().hex
+        origin=request.headers.get("origin")
+        if request.method in WRITE_METHODS and origin is not None and origin.lower()!=f"{request.url.scheme}://{request.headers.get('host','')}".lower():
+            response=JSONResponse({"title":"Cross-origin write rejected","status":403},status_code=403)
+        elif request.method=="POST" and request.url.path.rstrip("/") in {prefix+"/auth/login",prefix+"/auth/register"}:
+            try:
+                auth_limit(request)
+            except DomainError as exc:
+                logging.getLogger("agentkernel.security").warning("Authentication rate limit reached")
+                response=JSONResponse({"title":exc.message,"status":429},status_code=429,headers={"Retry-After":"60"})
+            else:
+                response=await call_next(request)
+        else:
+            response=await call_next(request)
+        response.headers["X-Request-ID"]=request.state.request_id
+        response.headers["X-Content-Type-Options"]="nosniff"
+        response.headers["Referrer-Policy"]="no-referrer"
+        response.headers["X-Frame-Options"]="DENY"
+        response.headers["Cache-Control"]="no-store"
+        response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
+        response.headers["Cross-Origin-Opener-Policy"]="same-origin"
+        if request.url.path!="/docs" and request.url.path!="/redoc":
+            response.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        return response
+
+    @app.exception_handler(DomainError)
+    async def domain_error(request:Request,exc:DomainError):
+        return JSONResponse({"type":"about:blank","title":exc.message,"status":exc.status,"instance":request.url.path,"request_id":request.state.request_id},status_code=exc.status,media_type="application/problem+json")
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request:Request,exc:RequestValidationError):
+        # Locations under arbitrary dictionaries and unknown keys are untrusted.
+        errors=[{"field":str(e["loc"][0]) if e["loc"] and e["loc"][0] in {"body","header","path","query"} else "request",
+                 "type":e["type"]} for e in exc.errors()[:30]]
+        return JSONResponse({"type":"about:blank","title":"Request validation failed","status":422,"request_id":request.state.request_id,"errors":errors},status_code=422,media_type="application/problem+json")
+
+    def principal(authorization:str|None=Header(default=None))->Principal:
+        if not authorization or not authorization.startswith("Bearer "):
+            raise DomainError(401,"Bearer token required")
+        return resolve(s,authorization[7:])
+
+    P=Depends(principal)
+    @app.post(prefix+"/auth/register",status_code=201)
+    def register_route(data:Credentials,request:Request):
+        return register(s,data.organization,data.username,data.password)
+
+    @app.post(prefix+"/auth/login")
+    def login_route(data:Credentials,request:Request):
+        try:
+            return login(s,data.organization,data.username,data.password)
+        except DomainError as exc:
+            if exc.status==401: logging.getLogger("agentkernel.security").warning("Authentication failed")
+            raise
+
+    @app.post(prefix+"/auth/logout")
+    def logout_route(authorization:str=Header(),p:Principal=P):
+        return logout(s,authorization[7:],p)
+
+    @app.post(prefix+"/members",status_code=201)
+    def member_route(data:Member,p:Principal=P): return add_member(s,p,data.username,data.password)
+
+    @app.get(prefix+"/agents")
+    def agents(p:Principal=P):
+        with s.read() as db:
+            return [decoded(a,("capabilities","providers")) for a in rows(db,"SELECT id,name,version,capabilities,providers FROM agents WHERE tenant_id=? ORDER BY rowid DESC LIMIT 500",(p.tenant_id,))]
+
+    @app.post(prefix+"/agents",status_code=201)
+    def agent_create(data:Agent,p:Principal=P):return create_agent(s,p,data)
+
+    @app.get(prefix+"/workflows")
+    def workflows(p:Principal=P):
+        with s.read() as db:return [decoded(a,("nodes",)) for a in rows(db,"SELECT id,name,version,agent_id,nodes FROM workflows WHERE tenant_id=? ORDER BY rowid DESC LIMIT 500",(p.tenant_id,))]
+
+    @app.post(prefix+"/workflows",status_code=201)
+    def workflow_create(data:Workflow,p:Principal=P):return create_workflow(s,p,data)
+
+    @app.post(prefix+"/workflows/{wid}/runs",status_code=201)
+    def create_run(wid:str,data:RunRequest,p:Principal=P,idempotency_key:str=Header(alias="Idempotency-Key")):
+        return submit(s,p,wid,data,idempotency_key)
+
+    @app.get(prefix+"/runs")
+    def runs(p:Principal=P):
+        with s.read() as db:return [public_run(r) for r in db.execute("SELECT * FROM runs WHERE tenant_id=? ORDER BY created_at DESC LIMIT 500",(p.tenant_id,))]
+
+    @app.get(prefix+"/runs/{rid}")
+    def get_run(rid:str,p:Principal=P):
+        with s.read() as db:
+            db.execute("BEGIN")
+            return detail(db,p.tenant_id,rid)
+
+    @app.post(prefix+"/runs/{rid}/cancel")
+    def cancel_run(rid:str,p:Principal=P):return cancel(s,p,rid)
+
+    @app.get(prefix+"/runs/{rid}/replay")
+    def replay(rid:str,p:Principal=P):
+        with s.read() as db:
+            db.execute("BEGIN")
+            d=detail(db,p.tenant_id,rid)
+            valid=verify_audit(db,p.tenant_id)
+            if not valid: raise DomainError(409,"Audit chain does not verify; replay disabled")
+            events=[decoded(a,("details",)) for a in rows(db,"SELECT seq,kind,time,run_id,details,prev_hash,hash FROM audit WHERE tenant_id=? AND run_id=? ORDER BY seq",(p.tenant_id,rid))]
+            return {"mode":"recorded-playback","external_effects":False,"run":d,"events":events,"audit_chain_valid":valid}
+
+    @app.get(prefix+"/policies")
+    def policies(p:Principal=P):
+        with s.read() as db:return rows(db,"SELECT capability,effect,version FROM policies WHERE tenant_id=? ORDER BY capability",(p.tenant_id,))
+
+    @app.put(prefix+"/policies/{capability}")
+    def policy_update(capability:str,data:Policy,p:Principal=P):return set_policy(s,p,capability,data.effect)
+
+    @app.get(prefix+"/approvals")
+    def approvals(p:Principal=P):
+        with s.read() as db:return [decoded(x,("args",)) for x in rows(db,"""SELECT a.id,a.run_id,a.step_key,a.status,a.expires_at,a.digest,a.policy_version,s.capability,s.args FROM approvals a JOIN steps s ON s.tenant_id=a.tenant_id AND s.run_id=a.run_id AND s.key=a.step_key WHERE a.tenant_id=? ORDER BY a.expires_at DESC LIMIT 500""",(p.tenant_id,))]
+
+    @app.post(prefix+"/approvals/{aid}/approve")
+    def approve(aid:str,p:Principal=P):return decide(s,p,aid,True)
+
+    @app.post(prefix+"/approvals/{aid}/reject")
+    def reject(aid:str,p:Principal=P):return decide(s,p,aid,False)
+
+    @app.get(prefix+"/budgets")
+    def budgets(p:Principal=P):
+        with s.read() as db:return dict(row(db,"SELECT budget AS 'limit',spent,reserved FROM tenants WHERE id=?",(p.tenant_id,)))
+
+    @app.put(prefix+"/budgets")
+    def budget_update(data:Budget,p:Principal=P):
+        owner(p)
+        with s.tx() as db:
+            t=row(db,"SELECT spent,reserved FROM tenants WHERE id=?",(p.tenant_id,))
+            if data.limit<t["spent"]+t["reserved"]:raise DomainError(409,"Limit is below spent and reserved credits")
+            db.execute("UPDATE tenants SET budget=? WHERE id=?",(data.limit,p.tenant_id))
+            audit(db,p.tenant_id,"budget.updated",limit=data.limit,actor=p.user_id)
+            return {"limit":data.limit,"spent":t["spent"],"reserved":t["reserved"]}
+
+    @app.get(prefix+"/audit-events")
+    def audit_events(p:Principal=P):
+        with s.read() as db:return [decoded(x,("details",)) for x in rows(db,"SELECT seq,kind,time,run_id,details,prev_hash,hash FROM audit WHERE tenant_id=? ORDER BY seq DESC LIMIT 500",(p.tenant_id,))]
+
+    @app.get(prefix+"/audit/verify")
+    def audit_verify(p:Principal=P):
+        with s.read() as db:return {"valid":verify_audit(db,p.tenant_id)}
+
+    @app.get(prefix+"/workers")
+    def workers(p:Principal=P):
+        with s.read() as db:return [{**x,"status":"online" if time.time()-x["last_seen"]<15 else "offline"} for x in rows(db,"SELECT id,last_seen FROM workers ORDER BY last_seen DESC LIMIT 100")]
+
+    @app.get(prefix+"/dashboard")
+    def dashboard(p:Principal=P):
+        t=p.tenant_id
+        with s.read() as db:
+            db.execute("BEGIN")
+            counts={x["status"]:x["count"] for x in rows(db,"SELECT status,count(*) AS count FROM runs WHERE tenant_id=? GROUP BY status",(t,))}
+            tenant=row(db,"SELECT budget,spent,reserved FROM tenants WHERE id=?",(t,))
+            def count(query,params=(t,)):return db.execute(query,params).fetchone()[0]
+            return {"agents":count("SELECT count(*) FROM agents WHERE tenant_id=?"),
+                    "running":counts.get("RUNNING",0),"completed":counts.get("COMPLETED",0),
+                    "failed":counts.get("FAILED",0),"waiting":counts.get("WAITING_APPROVAL",0),
+                    "workers":count("SELECT count(*) FROM workers WHERE last_seen>?",(time.time()-15,)),
+                    "spent":tenant["spent"],"budget":tenant["budget"],"reserved":tenant["reserved"],
+                    "queued":counts.get("QUEUED",0),"blocked":count("SELECT count(*) FROM audit WHERE tenant_id=? AND kind='policy.denied'")}
+
+    @app.get(prefix+"/health/live")
+    def live():return {"status":"ok"}
+    @app.get(prefix+"/health/ready")
+    def ready():
+        with s.read() as db: db.execute("SELECT count(*) FROM tenants").fetchone()
+        return {"status":"ready","storage":"sqlite","mode":"local-mock"}
+
+    static=Path(__file__).with_name("static")
+    app.mount("/static",StaticFiles(directory=static),name="static")
+    @app.get("/",include_in_schema=False)
+    def index():return FileResponse(static/"index.html")
+    return app
+
+app=create_app()
