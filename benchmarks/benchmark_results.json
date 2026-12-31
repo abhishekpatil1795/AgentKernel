@@ -1,0 +1,51 @@
+{
+  "benchmark": "AgentKernel EffectPlane deterministic virtual-time comparison",
+  "seed": 17,
+  "workload_count": 150,
+  "scenario_counts": {
+    "lost_response_after_commit": 26,
+    "dropped_request_before_commit": 21,
+    "delayed_webhook_racing_compensation": 32,
+    "expired_idempotency_ttl": 19,
+    "concurrent_human_edit": 26,
+    "zombie_worker_lease_takeover": 26
+  },
+  "results": {
+    "naive_retry": {
+      "runs": 150,
+      "duplicate_external_effects": 71,
+      "silent_ledger_drift": 71,
+      "corrupted_human_edits": 26,
+      "false_compensations": 58,
+      "safe_escalation_precision": 0.0,
+      "safe_escalation_recall": 0.0,
+      "budget_conservation_discrepancy": 71,
+      "p95_recovery_latency_virtual_seconds": 1.0,
+      "mean_reconciliation_calls": 0.6133
+    },
+    "lease_only": {
+      "runs": 150,
+      "duplicate_external_effects": 71,
+      "silent_ledger_drift": 71,
+      "corrupted_human_edits": 26,
+      "false_compensations": 26,
+      "safe_escalation_precision": 0.0,
+      "safe_escalation_recall": 0.0,
+      "budget_conservation_discrepancy": 71,
+      "p95_recovery_latency_virtual_seconds": 1.5,
+      "mean_reconciliation_calls": 0.7867
+    },
+    "agentkernel_effectplane": {
+      "runs": 150,
+      "duplicate_external_effects": 0,
+      "silent_ledger_drift": 0,
+      "corrupted_human_edits": 0,
+      "false_compensations": 0,
+      "safe_escalation_precision": 1.0,
+      "safe_escalation_recall": 1.0,
+      "budget_conservation_discrepancy": 0,
+      "p95_recovery_latency_virtual_seconds": 3.0,
+      "mean_reconciliation_calls": 1.0
+    }
+  }
+}

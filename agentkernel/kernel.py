@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import time
 import sqlite3
+from datetime import datetime,timezone
 from dataclasses import dataclass
 from typing import Any
 from .auth import Principal, owner
@@ -143,12 +144,29 @@ def decide(s:Store,p:Principal,aid:str,approve:bool)->dict:
         if a["status"]!="PENDING" or a["expires_at"]<=time.time() or st["status"]!="WAITING_APPROVAL":
             raise DomainError(409,"Approval is not pending or has expired")
         effect,version=policy(db,p.tenant_id,st["capability"])
-        if effect!="approval" or version!=a["policy_version"] or a["digest"]!=st["digest"]:
+        effect_contract=None
+        if getattr(s,"hosted",False):
+            active=db.execute("""SELECT contract_json FROM effect_contracts WHERE tenant_id=? AND status='active'
+                AND contract_json->>'tool_name'=? ORDER BY version DESC LIMIT 1""",(p.tenant_id,st["capability"])).fetchone()
+            if active:
+                from .effectplane.contracts import EffectContract
+                effect_contract=EffectContract.model_validate(active["contract_json"])
+        requires_effect_approval=bool(effect_contract and effect_contract.requires_pre_approval)
+        if (effect!="approval" and not requires_effect_approval) or version!=a["policy_version"] or a["digest"]!=st["digest"]:
             raise DomainError(409,"Action or policy version changed")
         status="APPROVED" if approve else "REJECTED"
         db.execute("UPDATE approvals SET status=?,decided_by=? WHERE tenant_id=? AND id=?",(status,p.user_id,p.tenant_id,aid))
         audit(db,p.tenant_id,"approval."+status.lower(),a["run_id"],approval_id=aid,step=a["step_key"],actor=p.user_id,digest=a["digest"])
         if approve:
+            if requires_effect_approval:
+                from .effectplane.contracts import canonical_payload_sha256,workflow_target_resource_id
+                canonical_args=json.loads(st["args"])
+                target=workflow_target_resource_id(canonical_args,a["run_id"],a["step_key"])
+                digest=canonical_payload_sha256(p.tenant_id,effect_contract.contract_id,effect_contract.version,effect_contract.tool_name,target,canonical_args)
+                db.execute("DELETE FROM effect_action_approvals WHERE tenant_id=? AND run_id=? AND node_id=? AND canonical_payload_sha256=? AND consumed_at IS NULL AND expires_at<=?",(p.tenant_id,a["run_id"],a["step_key"],digest,time.time()))
+                db.execute("""INSERT INTO effect_action_approvals(approval_id,tenant_id,run_id,node_id,canonical_payload_sha256,approved_by,expires_at)
+                    VALUES(?,?,?,?,?,?,?)""",(id_(),p.tenant_id,a["run_id"],a["step_key"],digest,p.user_id,datetime.fromtimestamp(a["expires_at"],timezone.utc)))
+                audit(db,p.tenant_id,"effect.approval.granted",a["run_id"],node_id=a["step_key"],digest=digest,actor=p.user_id)
             db.execute("UPDATE steps SET status='QUEUED' WHERE tenant_id=? AND run_id=? AND key=?",(p.tenant_id,a["run_id"],a["step_key"]))
             refresh(db,p.tenant_id,a["run_id"])
         else: stop_run(db,p.tenant_id,a["run_id"],"FAILED","Approval rejected",a["step_key"])
@@ -166,11 +184,21 @@ class Claim:
     fence:int
     lease_until:float
 
-def reap(db,now:float)->None:
+def reap(db,now:float,*,effectplane_enabled:bool=False)->None:
     for expired in db.execute("SELECT tenant_id,run_id,key FROM steps WHERE status='RUNNING' AND lease_until<=?",(now,)).fetchall():
         t,r,k=tuple(expired)
         st=row(db,"SELECT * FROM steps WHERE tenant_id=? AND run_id=? AND key=?",(t,r,k))
         if st["status"]!="RUNNING" or st["lease_until"]>now: continue
+        if effectplane_enabled:
+            effect=db.execute("""SELECT intent_id,outcome_state,dispatch_phase FROM effect_intents
+                WHERE tenant_id=? AND run_id=? AND node_id=?
+                  AND outcome_state IN ('INDETERMINATE','PARTIAL_OR_CONFLICT')
+                  AND dispatch_phase IN ('DISPATCHED','RECONCILING','COMPENSATING','ESCALATED')
+                ORDER BY created_at DESC LIMIT 1""",(t,r,k)).fetchone()
+            if effect:
+                db.execute("UPDATE steps SET status='WAITING_EFFECT_RECONCILIATION',fence=fence+1,worker_id=NULL,lease_until=NULL,error=NULL WHERE tenant_id=? AND run_id=? AND key=?",(t,r,k))
+                audit(db,t,"task.effect_reconciliation_required",r,step=k,intent_id=str(effect["intent_id"]),outcome_state=effect["outcome_state"],phase=effect["dispatch_phase"])
+                continue
         release(db,st)
         audit(db,t,"task.lease_expired",r,step=k,attempt=st["attempts"],fence=st["fence"])
         if st["attempts"]>=MAX_ATTEMPTS:
@@ -195,7 +223,7 @@ def claim(s:Store,worker_id:str,lease_seconds:float=10)->Claim|None:
     with s.tx() as db:
         now=time.time()
         db.execute("INSERT INTO workers VALUES(?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen",(worker_id,now))
-        reap(db,now)
+        reap(db,now,effectplane_enabled=getattr(s,"hosted",False))
         candidates=db.execute("""SELECT s.tenant_id,s.run_id,s.key FROM steps s JOIN runs r ON r.tenant_id=s.tenant_id AND r.id=s.run_id
           WHERE s.status='QUEUED' AND r.status NOT IN ('COMPLETED','FAILED','CANCELLED')
           ORDER BY r.priority DESC,r.created_at,s.rowid""").fetchall()
@@ -211,7 +239,24 @@ def claim(s:Store,worker_id:str,lease_seconds:float=10)->Claim|None:
                 audit(db,t,"policy.denied",r,step=k,capability=cap)
                 stop_run(db,t,r,"FAILED","Capability denied",k); continue
             approved=approval_current(db,st,version,now)
-            if effect=="approval" and not approved:
+            active_contract=None
+            if getattr(s,"hosted",False):
+                active_contract=db.execute("""SELECT contract_json FROM effect_contracts WHERE tenant_id=? AND status='active'
+                    AND contract_json->>'tool_name'=? ORDER BY version DESC LIMIT 1""",(t,cap)).fetchone()
+            effect_contract=None
+            if active_contract:
+                from .effectplane.contracts import EffectContract
+                effect_contract=EffectContract.model_validate(active_contract["contract_json"])
+            effect_contract_requires_approval=bool(effect_contract and effect_contract.requires_pre_approval)
+            if effect_contract and effect_contract.effect_class.value=="IRREVERSIBLE":
+                upstream_intents=db.execute("""SELECT node_id,outcome_state FROM effect_intents
+                    WHERE tenant_id=? AND run_id=? AND node_id=ANY(?)""",(t,r,deps)).fetchall() if deps else []
+                if any(intent["outcome_state"]!="CONFIRMED" for intent in upstream_intents): continue
+                uncertain_sibling=db.execute("""SELECT 1 FROM effect_intents WHERE tenant_id=? AND run_id=?
+                    AND outcome_state IN ('INDETERMINATE','PARTIAL_OR_CONFLICT')
+                    AND dispatch_phase IN ('DISPATCHED','RECONCILING','COMPENSATING','ESCALATED') LIMIT 1""",(t,r)).fetchone()
+                if uncertain_sibling: continue
+            if (effect=="approval" or effect_contract_requires_approval) and not approved:
                 # One approval per logical action/version; new request if prior approval expired or policy changed.
                 db.execute("UPDATE approvals SET status='EXPIRED' WHERE tenant_id=? AND run_id=? AND step_key=? AND status='APPROVED' AND expires_at<=?",(t,r,k,now))
                 aid=id_()

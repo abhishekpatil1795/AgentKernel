@@ -65,3 +65,14 @@ class PostgresStore:
         with self._connect() as raw:
             raw.execute("SELECT pg_advisory_xact_lock(781644012)")
             raw.execute(Path(__file__).with_name("schema-postgres.sql").read_text(),prepare=False)
+            raw.execute("""CREATE TABLE IF NOT EXISTS effectplane_schema_migrations (
+                version TEXT PRIMARY KEY,
+                applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )""")
+            migration_dir=Path(__file__).with_name("migrations")
+            for migration in sorted(migration_dir.glob("*.sql")):
+                version=migration.name
+                applied=raw.execute("SELECT 1 FROM effectplane_schema_migrations WHERE version=%s",(version,)).fetchone()
+                if applied: continue
+                raw.execute(migration.read_text(encoding="utf-8"),prepare=False)
+                raw.execute("INSERT INTO effectplane_schema_migrations(version) VALUES (%s)",(version,))

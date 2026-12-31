@@ -77,6 +77,10 @@ def rows(db: sqlite3.Connection, query: str, params: tuple = ()) -> list[dict]:
     return [dict(r) for r in db.execute(query, params)]
 
 def audit(db: sqlite3.Connection, tenant: str, kind: str, run_id: str | None = None, **details: Any) -> None:
+    # The Postgres adapter serializes audit appends per tenant without a
+    # session-level lock; SQLite already holds BEGIN IMMEDIATE at this point.
+    if hasattr(db, "db"):
+        db.execute("SELECT id FROM tenants WHERE id=? FOR UPDATE", (tenant,))
     previous = db.execute("SELECT seq,hash FROM audit WHERE tenant_id=? ORDER BY seq DESC LIMIT 1", (tenant,)).fetchone()
     seq, prev = (previous["seq"]+1,previous["hash"]) if previous else (1,"0"*64)
     timestamp = time.time()

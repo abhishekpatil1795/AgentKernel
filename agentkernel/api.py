@@ -2,6 +2,7 @@
 from __future__ import annotations
 import logging
 import json
+import os
 import time
 import threading
 from collections import defaultdict,deque
@@ -21,6 +22,8 @@ from .store import Store,DomainError,row,rows,audit,verify_audit
 
 def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     s=store or Store()
+    effect_runtime=None
+    effect_adapter=None
     @asynccontextmanager
     async def lifespan(_):
         s.initialize()
@@ -28,12 +31,14 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             yield
             return
         from .cloud_worker import start_worker
-        stop, thread = start_worker(s)
+        stop, thread = start_worker(s,effect_runtime=effect_runtime)
         try:
             yield
         finally:
             stop.set()
             thread.join(timeout=12)
+            if effect_adapter is not None:
+                effect_adapter.close()
     app=FastAPI(title="AgentKernel",version="0.3.0",description="Single-host secure mock execution kernel. No external effects.",lifespan=lifespan)
     app.state.store=s
     app.add_middleware(BoundedBody)
@@ -108,6 +113,21 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         return resolve(s,authorization[7:])
 
     P=Depends(principal)
+    if getattr(s,"hosted",False):
+        from .effectplane.api import create_effectplane_router
+        from .effectplane.ledger import PostgresEffectLedger
+        from .effectplane.runtime import WorkflowEffectRuntime, configured_http_adapter_from_env
+        effect_ledger=PostgresEffectLedger(s.dsn,schema=s.schema,testing=s.testing)
+        effect_adapter=configured_http_adapter_from_env()
+        effect_runtime=WorkflowEffectRuntime(effect_ledger,effect_adapter)
+        app.state.effectplane_ledger=effect_ledger
+        app.state.effectplane_runtime=effect_runtime
+        app.include_router(create_effectplane_router(
+            effect_ledger,
+            principal,
+            webhook_secret=os.environ.get("EFFECTPLANE_WEBHOOK_SECRET").encode() if os.environ.get("EFFECTPLANE_WEBHOOK_SECRET") else None,
+            reconciler=effect_runtime.reconciler(),
+        ))
     @app.post(prefix+"/auth/register",status_code=201)
     def register_route(data:Credentials,request:Request):
         return register(s,data.organization,data.username,data.password)
@@ -243,6 +263,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         from fastapi.responses import HTMLResponse
         content=(static/"index.html").read_text(encoding="utf-8")
         content=content.replace("AgentKernel / Local reference implementation","AgentKernel / Hosted synthetic demo").replace("Connect to your organization's control plane.","Use fictional data only. Never reuse a real password.").replace("New here? Create a workspace to start configuring agent capabilities and workflows.","Hosted portfolio demo: execution and finance effects are synthetic. Use fictional usernames and a unique demo password.")
+        content=content.replace('data-effectplane-enabled="false"','data-effectplane-enabled="true"')
         return HTMLResponse(content)
     return app
 

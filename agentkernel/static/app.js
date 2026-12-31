@@ -2,11 +2,12 @@
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const API = "/api/v1";
+const EFFECTPLANE_ENABLED = document.querySelector("#app-screen")?.dataset.effectplaneEnabled === "true";
 const CAPABILITIES = ["model.generate", "document.inspect", "finance.record"];
 const PROVIDERS = ["mock-primary", "mock-backup"];
 const PAGES = {
   overview: "Overview", agents: "Agents", workflows: "Workflows", runs: "Executions",
-  approvals: "Approvals", policies: "Policies", audit: "Audit log", workers: "Workers", settings: "Settings"
+  approvals: "Approvals", policies: "Policies", audit: "Audit log", effects: "Reconciliation", workers: "Workers", settings: "Settings"
 };
 const DEMO_NODES = [
   { key: "inspect", capability: "document.inspect", args: { text: "Synthetic invoice INV-001 for 100 units. Review for demonstration." }, depends_on: [] },
@@ -189,10 +190,10 @@ const PAGE_ENDPOINTS = {
   overview: ["/dashboard", "/runs", "/workflows", "/approvals"],
   agents: ["/agents"], workflows: ["/workflows", "/agents"],
   runs: ["/runs", "/workflows"], approvals: ["/approvals", "/runs"],
-  policies: ["/policies"], audit: ["/audit-events"], workers: ["/workers"], settings: ["/budgets"]
+  policies: ["/policies"], audit: ["/audit-events"], effects: EFFECTPLANE_ENABLED ? ["/effectplane/intents", "/effectplane/escalations", "/effectplane/contracts"] : [], workers: ["/workers"], settings: ["/budgets"]
 };
 function navigate(target) {
-  if (!PAGES[target]) return;
+  if (!PAGES[target] || (target === "effects" && !EFFECTPLANE_ENABLED)) return;
   page = target;
   $("#breadcrumb-title").textContent = PAGES[page];
   $$(".nav-item[data-page]").forEach(item => {
@@ -372,6 +373,52 @@ function workers() {
         '<span class="mono" title="' + e(w.id) + '">' + value(w.id) + "</span>", status(w.status), e(when(w.last_seen))
       ])) : empty("No workers reporting", "Start a worker process for this deployment. Queued workflow steps require a running worker.")));
 }
+function effectTtl(value) {
+  if (!value) return "No idempotency expiry";
+  const remaining = Date.parse(value) - Date.now();
+  if (!Number.isFinite(remaining)) return e(value);
+  if (remaining <= 0) return "Expired · query or escalation required";
+  const seconds = Math.ceil(remaining / 1000);
+  return Math.floor(seconds / 60) + "m " + (seconds % 60) + "s remaining";
+}
+function effectCanResolve() { return ["owner", "approver"].includes(String(session?.role || "").toLowerCase()); }
+function effects() {
+  const intents = list("effectplane/intents");
+  const escalations = list("effectplane/escalations");
+  const contracts = list("effectplane/contracts");
+  let content = header("Reconciliation & uncertainty", "Inspect external effect outcomes, idempotency horizons, receipts, and operator decisions.", owner() ? button("Draft contract", "effect-contract-new", "", "primary") : "");
+  content += errorCard("effectplane/intents") || "";
+  if (intents.length) {
+    content += card("Effect intents", intents.length + " tenant-scoped intents", table(
+      ["Run / node", "Contract", "Outcome", "Phase", "Idempotency horizon", "Evidence"],
+      intents.map(item => [
+        '<span class="mono">' + e(shortId(item.run_id)) + " / " + e(item.node_id) + "</span>", e(item.contract_id) + " v" + e(item.contract_version),
+        status(item.outcome_state), status(item.dispatch_phase), e(effectTtl(item.idempotency_expires_at)), button("Inspect", "effect-intent-detail", item.intent_id)
+      ])
+    ));
+  } else if (!snapshot["effectplane/intents"]?.error) content += empty("No external effects recorded", "Approved Effect Contracts will create an intent before any adapter call.");
+  content += card("Open escalations", escalations.length + " require operator review", escalations.length ? table(
+    ["Reason", "Intent", "Expected vs observed", "Actions"],
+    escalations.map(item => {
+      const diff = { expected: item.expected_state, observed: item.observed_state };
+      const actions = effectCanResolve() ? '<div class="row-actions">' +
+        button("Accept remote", "effect-resolve", item.escalation_id) +
+        button("Compensate", "effect-compensate", item.escalation_id) +
+        button("Quarantine", "effect-quarantine", item.escalation_id) +
+        button("Manual override", "effect-manual", item.escalation_id) + "</div>" : "Read only";
+      return [e(item.reason_code), button(shortId(item.intent_id), "effect-intent-detail", item.intent_id), '<pre class="effect-diff">' + e(pretty(diff)) + "</pre>", actions];
+    })
+  ) : empty("No open escalations", "Uncertain or conflicting outcomes will be held for an operator."));
+  content += card("Effect Contracts", contracts.length + " immutable versions", contracts.length ? table(
+    ["Contract", "Tool", "Class", "Status", "Approval"], contracts.map(item => [
+      e(item.contract_id) + " v" + e(item.version), e(item.contract_json?.tool_name), status(item.effect_class), status(item.status),
+      item.status === "draft" && String(session?.role).toLowerCase() === "approver" ? button("Approve", "effect-contract-approve", item.contract_id + "|" + item.version, "primary") :
+        owner() && item.status === "draft" ? button("Delete draft", "effect-contract-delete", item.contract_id + "|" + item.version) :
+          owner() && item.status === "active" ? button("Deprecate", "effect-contract-deprecate", item.contract_id + "|" + item.version) : value(item.approved_by)
+    ])
+  ) : empty("No contract versions", "Draft an Effect Contract, then have a separate approver activate it."));
+  return content;
+}
 function settings() {
   const b = get("budgets");
   let content = header("Workspace settings", "Configure the workspace execution limit and separate approval authority.");
@@ -384,7 +431,7 @@ function settings() {
 }
 function renderPage() {
   if (!session) return;
-  const render = { overview, agents, workflows, runs, approvals, policies, audit, workers, settings }[page];
+  const render = { overview, agents, workflows, runs, approvals, policies, audit, effects, workers, settings }[page];
   $("#page").innerHTML = render();
 }
 
@@ -550,6 +597,61 @@ function auditDetail(id) {
     details([["Event", value(ev.kind)], ["Time", e(when(ev.time))], ["Run", value(ev.run_id)]]) +
     '<label>Hash</label><pre>' + e(ev.hash) + '</pre><label class="spaced-label">Full recorded event</label><pre>' + e(pretty(ev)) + "</pre>");
 }
+async function effectIntentDetail(id) {
+  const result = await api("/effectplane/intents/" + encodeURIComponent(id));
+  const intent = result.intent;
+  const receipts = asList(result.receipts);
+  const openEscalation = list("effectplane/escalations").find(item => String(item.intent_id) === String(id));
+  const expected = { precondition_etag: intent.precondition_etag, approval_digest_sha256: intent.approval_digest_sha256 };
+  const observed = { external_ref: intent.external_ref, latest_receipt: receipts[receipts.length - 1]?.normalized_evidence ?? null, escalation: openEscalation ? { expected: openEscalation.expected_state, observed: openEscalation.observed_state } : null };
+  const receiptRows = receipts.map(receipt => [
+    status(receipt.receipt_kind), value(receipt.http_status), value(receipt.external_etag), e(when(receipt.observed_at)),
+    receipt.audit_event_ref ? button("Audit event", "effect-audit", receipt.audit_event_ref) : "—",
+    '<pre class="effect-evidence">' + e(pretty(receipt.normalized_evidence)) + "</pre>"
+  ]);
+  openDialog("Effect intent " + shortId(intent.intent_id),
+    '<div class="effect-summary">' + details([["Outcome", status(intent.outcome_state)], ["Phase", status(intent.dispatch_phase)], ["Contract", e(intent.contract_id) + " v" + e(intent.contract_version)], ["Idempotency horizon", e(effectTtl(intent.idempotency_expires_at))], ["Payload digest", '<span class="mono">' + e(intent.canonical_payload_sha256) + "</span>"]]) +
+    '<h3 class="spaced-label">Expected vs observed</h3><div class="effect-diff-grid"><pre>' + e(pretty(expected)) + '</pre><pre>' + e(pretty(observed)) + "</pre></div>" +
+    '<h3 class="spaced-label">Receipt timeline</h3>' + (receipts.length ? table(["Receipt", "HTTP", "Remote ETag", "Observed", "Audit chain", "Evidence"], receiptRows) : empty("No receipts yet", "The pre-committed intent is waiting for dispatch or reconciliation.")), true);
+}
+async function effectAudit(reference) {
+  let sequence = String(reference).split(":")[1];
+  if (!sequence) sequence = String(reference);
+  snapshot["audit-events"] = { data: await api("/audit-events"), error: null };
+  const event = list("audit-events").find(item => String(item.seq) === String(sequence));
+  if (!event) throw new Error("Linked audit event was not found in the current tenant chain.");
+  auditDetail(event.seq);
+}
+function effectResolve(id, action) {
+  const labels = { "ACCEPT_REMOTE":"Accept remote outcome", "EXECUTE_COMPENSATION":"Execute guarded compensation", "QUARANTINE":"Quarantine intent", "MANUAL_OVERRIDE":"Record manual override" };
+  const outcomeField = action === "MANUAL_OVERRIDE" ? '<label for="effect-outcome">Outcome</label><select id="effect-outcome" name="outcome_state"><option value="CONFIRMED">CONFIRMED</option><option value="REJECTED_NO_EFFECT">REJECTED_NO_EFFECT</option><option value="PARTIAL_OR_CONFLICT">PARTIAL_OR_CONFLICT</option></select>' : "";
+  formDialog(labels[action] || "Resolve escalation", "This operator decision is recorded in the tenant audit chain.",
+    outcomeField + '<label for="effect-note">Resolution note</label><textarea id="effect-note" name="note" required minlength="3" maxlength="1000"></textarea>', "Record resolution",
+    async data => {
+      const body = { action, note: data.get("note") };
+      if (action === "MANUAL_OVERRIDE") body.outcome_state = data.get("outcome_state");
+      await api("/effectplane/escalations/" + encodeURIComponent(id) + "/resolve", { method:"POST", body });
+      closeDialog(); toast("Escalation decision recorded."); refresh();
+    }, true);
+}
+function effectContractNew() {
+  const fields = input("Contract ID", "contract_id", { placeholder:"payments.create" }) +
+    input("Version", "version", { type:"number", min:1, initial:1 }) +
+    input("Tool name", "tool_name", { placeholder:"payments.create" }) +
+    '<label for="field-effect-class">Effect class</label><select id="field-effect-class" name="effect_class">' + ["READ","LOCAL_TX","IDEMPOTENT_WRITE","REVERSIBLE_VIA_COMPENSATION","IRREVERSIBLE"].map(value => '<option>' + value + "</option>").join("") + "</select>" +
+    '<label for="field-precondition">Precondition mode</label><select id="field-precondition" name="precondition_mode"><option>none</option><option>etag</option><option>version</option></select>' +
+    '<label for="field-lookup">Lookup handler (optional)</label><input id="field-lookup" name="lookup_handler" maxlength="200">' +
+    '<label for="field-compensate">Compensation handler (optional)</label><input id="field-compensate" name="compensate_handler" maxlength="200">' +
+    '<label for="field-ttl">Idempotency TTL seconds</label><input id="field-ttl" name="idempotency_ttl_seconds" type="number" min="0" value="0">' +
+    '<label class="checkbox-label"><input type="checkbox" name="supports_idempotency_key"><span>Supports idempotency key</span></label>' +
+    '<label class="checkbox-label"><input type="checkbox" name="requires_pre_approval"><span>Requires digest-bound pre-approval</span></label>';
+  formDialog("Draft Effect Contract", "An independent approver must activate this immutable version before dispatch.", fields, "Create draft", async data => {
+    const supports = data.has("supports_idempotency_key");
+    const body = { contract_id:data.get("contract_id"), version:Number(data.get("version")), tool_name:data.get("tool_name"), effect_class:data.get("effect_class"), supports_idempotency_key:supports, idempotency_ttl_seconds:supports ? Number(data.get("idempotency_ttl_seconds")) : 0, requires_pre_approval:data.has("requires_pre_approval"), lookup_handler:data.get("lookup_handler") || null, compensate_handler:data.get("compensate_handler") || null, precondition_mode:data.get("precondition_mode"), max_reconcile_attempts:8 };
+    await api("/effectplane/contracts", { method:"POST", body });
+    closeDialog(); toast("Contract draft created; separate approval required."); refresh();
+  }, true);
+}
 async function handle(event) {
   const control = event.target.closest("button");
   if (!control || control.disabled) return;
@@ -595,6 +697,28 @@ async function handle(event) {
       case "member-new": memberNew(); break;
       case "demo": demo(); break;
       case "audit-detail": auditDetail(id); break;
+      case "effect-intent-detail": await effectIntentDetail(id); break;
+      case "effect-audit": await effectAudit(id); break;
+      case "effect-contract-new": effectContractNew(); break;
+      case "effect-contract-approve": {
+        const [contractId, version] = id.split("|");
+        await api("/effectplane/contracts/" + encodeURIComponent(contractId) + "/" + encodeURIComponent(version) + "/approve", { method:"POST", body:{} });
+        toast("Contract activated."); refresh(); break;
+      }
+      case "effect-contract-delete": {
+        const [contractId, version] = id.split("|");
+        await api("/effectplane/contracts/" + encodeURIComponent(contractId) + "/" + encodeURIComponent(version), { method:"DELETE" });
+        toast("Draft deleted."); refresh(); break;
+      }
+      case "effect-contract-deprecate": {
+        const [contractId, version] = id.split("|");
+        await api("/effectplane/contracts/" + encodeURIComponent(contractId) + "/" + encodeURIComponent(version) + "/deprecate", { method:"POST", body:{} });
+        toast("Contract deprecated."); refresh(); break;
+      }
+      case "effect-resolve": effectResolve(id, "ACCEPT_REMOTE"); break;
+      case "effect-compensate": effectResolve(id, "EXECUTE_COMPENSATION"); break;
+      case "effect-quarantine": effectResolve(id, "QUARANTINE"); break;
+      case "effect-manual": effectResolve(id, "MANUAL_OVERRIDE"); break;
     }
   } catch (error) { toast(error.message, true); }
 }
@@ -614,5 +738,6 @@ try {
   if (["light","dark"].includes(theme)) document.documentElement.dataset.theme = theme;
 } catch { /* optional preference */ }
 setAuthMode("login");
+if (!EFFECTPLANE_ENABLED) $("[data-page='effects']").hidden = true;
 if (session) showApp();
 setInterval(() => refresh({ background:true }), 10000);
