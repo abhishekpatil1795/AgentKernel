@@ -1,6 +1,7 @@
 """FastAPI control plane. Local trusted deployment; bind to loopback by default."""
 from __future__ import annotations
 import logging
+import hashlib
 import json
 import os
 import time
@@ -106,7 +107,8 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
 
     @app.exception_handler(DomainError)
     async def domain_error(request:Request,exc:DomainError):
-        return JSONResponse({"type":"about:blank","title":exc.message,"status":exc.status,"instance":request.url.path,"request_id":request.state.request_id},status_code=exc.status,media_type="application/problem+json")
+        headers={"Retry-After":"60"} if exc.status==429 else None
+        return JSONResponse({"type":"about:blank","title":exc.message,"status":exc.status,"instance":request.url.path,"request_id":request.state.request_id},status_code=exc.status,media_type="application/problem+json",headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request:Request,exc:RequestValidationError):
@@ -118,8 +120,24 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     def principal(request:Request,authorization:str|None=Header(default=None))->Principal:
         if not authorization or not authorization.startswith("Bearer "):
             raise DomainError(401,"Bearer token required")
-        p=resolve(s,authorization[7:])
+        token=authorization[7:]
+        p=resolve(s,token)
         if p.api_key:
+            # Keep API key budgets independent from interactive login limits.
+            # The key itself is never retained in the limiter map.
+            digest=hashlib.sha256(token.encode()).hexdigest()
+            now=time.monotonic()
+            with limiter_lock:
+                limiter_key="api:"+digest
+                if limiter_key not in attempts and len(attempts)>=1000:
+                    for key in list(attempts):
+                        if not attempts[key] or attempts[key][-1]<now-60:
+                            del attempts[key]
+                    if len(attempts)>=1000: raise DomainError(429,"API key rate limit")
+                q=attempts[limiter_key]
+                while q and q[0]<now-60:q.popleft()
+                if len(q)>=120: raise DomainError(429,"API key rate limit")
+                q.append(now)
             path=request.url.path.removeprefix(prefix)
             required="approvals:decide" if path.endswith("/decision") else ("read" if request.method=="GET" else "write")
             if required not in p.scopes: raise DomainError(403,"API key scope does not allow this operation")

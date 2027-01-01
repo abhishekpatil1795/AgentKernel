@@ -125,6 +125,16 @@ class KernelTests(unittest.TestCase):
         self.assertEqual(response.status_code,429)
         self.assertIn("Retry-After",response.headers)
 
+    def test_api_key_rate_limit_is_scoped_to_key(self):
+        created=self.request("POST","/api-keys",status=201,json={"name":"limited","scopes":["read"],"ttl_seconds":3600})
+        headers={"Authorization":"Bearer "+created["token"]}
+        for _ in range(120):
+            self.expect(self.client.get(f"{API}/dashboard",headers=headers))
+        limited=self.client.get(f"{API}/dashboard",headers=headers)
+        self.assertEqual(limited.status_code,429)
+        self.assertEqual(limited.headers.get("retry-after"),"60")
+        self.assertIn("API key rate limit",limited.text)
+
     def test_security_response_does_not_reflect_unknown_field(self):
         response=self.client.post(f"{API}/auth/login",json={
             "organization":"Acme","username":"owner","password":PASSWORD,

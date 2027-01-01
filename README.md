@@ -109,10 +109,10 @@ The seeded benchmark compares naive retries, database lease fencing alone, and E
 ## Current boundaries
 
 - The default model providers and finance ledger are synthetic. Optional OpenAI/Anthropic calls send prompts to those providers; the refund path can call Stripe test mode only and routes the financial effect through EffectPlane.
-- The hosted worker and reconciler currently run in the same service process; this is not a claim of multi-region or production scheduler guarantees.
+- The hosted single-service mode can run worker and reconciler in-process. The local Compose stack also supports separate API, worker, and reconciler containers; neither mode is a claim of multi-region or production scheduler guarantees.
 - Contract approval, tenant scope, current database state, and fencing remain runtime requirements. A drafted contract is never executable by itself.
 - PostgreSQL locking and trigger behavior must be verified on PostgreSQL; SQLite tests do not prove those guarantees.
-- Enterprise SSO/OIDC, scoped API keys, production backup automation, isolated API/worker/reconciler services, full monitoring/alert delivery, production-scale concurrency/load benchmarking, and a full visual screenshot/Lighthouse suite are not complete. The current comparative benchmark uses a local flaky API and one process; it is not a provider or production load test.
+- Enterprise SSO/OIDC, distributed API-key rate limiting, production backup automation, external alert delivery, production-scale concurrency/load benchmarking, and a full visual screenshot/Lighthouse suite are not complete. The local Compose stack has a process-local API-key limit, daily dump job, Prometheus scrape, and a local Alertmanager receiver. The comparative benchmark uses a local flaky API; it is not a provider or production load test.
 
 For design details, start with the [architecture](docs/architecture.md), [threat model](docs/threat-model.md), [EffectPlane runtime guide](docs/effectplane-runtime.md), and [extension guide](docs/effectplane-extensions.md).
 

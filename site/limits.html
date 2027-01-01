@@ -32,24 +32,27 @@
     </nav>
     <p class="status status-pending">Reference implementation · not a refund service</p>
     <h1>Know what is real before you connect a business.</h1>
-    <p class="lede">AgentKernel demonstrates governed workflow execution and durable tracking patterns. The current product does not process customer refunds or make autonomous decisions with a language model.</p>
+    <p class="lede">AgentKernel includes a PostgreSQL refund workflow with policy checks, explicit approval, EffectPlane-backed Stripe test mode, audit history and uncertain-result reconciliation. Use it as a locally verifiable reference while the remaining production controls are completed.</p>
     <section class="limits-grid" aria-label="Current capabilities and limits">
       <article class="limits-card">
         <h2>Available today</h2>
         <ul>
-          <li>Local synthetic workflows with tenant-scoped accounts and role-separated approvals.</li>
-          <li>Policy gates, budget accounting, execution history and passive replay.</li>
-          <li>EffectPlane intent, idempotency, fencing and reconciliation primitives.</li>
+          <li>Tenant-scoped accounts, role-separated approvals and hashed, revocable API keys with read/write scopes.</li>
+          <li>Refund request rules, human approval thresholds, idempotency, audit history and status lookup.</li>
+          <li>EffectPlane intent, lease fencing and reconciliation; a local fake provider supports repeatable tests.</li>
+          <li>Separate local PostgreSQL API, worker and reconciler containers, scheduled dumps, Prometheus and Alertmanager.</li>
           <li>A browser-only sandbox with fictional records and no backend effects.</li>
         </ul>
       </article>
       <article class="limits-card">
         <h2>Not implemented</h2>
         <ul>
-          <li>Refund intake, refund-specific business rules or a Stripe adapter.</li>
-          <li>Real model-provider APIs, token billing or model fallback.</li>
-          <li>Production SSO, scoped customer API keys or service rate limiting.</li>
-          <li>Separate production worker and reconciler services, alerting or backup automation.</li>
+          <li>OIDC single sign-on, multi-factor authentication or a production identity provider setup.</li>
+          <li>Distributed API-key rate limiting; the current 120-request per-minute API-key limit is process-local.</li>
+          <li>Verification against a live Stripe test account or Stripe CLI webhooks in this run.</li>
+          <li>Live model-provider verification; no paid model calls were made.</li>
+          <li>Playwright screenshot coverage, axe checks or Lighthouse scores for every app screen and theme.</li>
+          <li>Production-grade backup retention, off-host storage, restore scheduling or paging integrations.</li>
         </ul>
       </article>
       <article class="limits-card">
@@ -59,14 +62,15 @@
       <article class="limits-card">
         <h2>Before production</h2>
         <ul>
-          <li>Complete and independently review the refund policy and provider integration.</li>
-          <li>Validate PostgreSQL migrations, crash recovery and concurrent dispatch on the target setup.</li>
+          <li>Configure OIDC and verify identity, role mapping, callback handling and tenant boundaries.</li>
+          <li>Run Stripe CLI webhook and sandbox payment/refund tests with a dedicated Stripe test account.</li>
+          <li>Validate PostgreSQL crash recovery and concurrent dispatch on the target deployment.</li>
           <li>Run an outside security review and establish privacy, retention and incident procedures.</li>
           <li>Use Stripe test mode first; do not connect live money movement until release gates pass.</li>
         </ul>
       </article>
     </section>
-    <aside class="limits-callout"><p><strong>Use fictional data in the public sandbox.</strong> It stores demo state in browser storage and has no authentication service, real model calls, Stripe connection or financial effect.</p></aside>
+    <aside class="limits-callout"><p><strong>Use fictional data in the public sandbox.</strong> It stores demo state in browser storage and has no authentication service, model calls, Stripe connection or financial effect. The backend Stripe adapter rejects non-test secret keys; the hosted Stripe path was not exercised against Stripe in this run.</p></aside>
     <p class="limits-foot">Current boundaries are documented in the <a href="https://github.com/abhishekpatil1795/AgentKernel/blob/main/README.md">README</a>, <a href="https://github.com/abhishekpatil1795/AgentKernel/blob/main/docs/architecture.md">architecture</a> and <a href="https://github.com/abhishekpatil1795/AgentKernel/blob/main/docs/effectplane-runtime.md">EffectPlane runtime guide</a>.</p>
   </main>
   <script>
