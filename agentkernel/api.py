@@ -1,6 +1,7 @@
 """FastAPI control plane. Local trusted deployment; bind to loopback by default."""
 from __future__ import annotations
 import logging
+from ipaddress import ip_address, ip_network
 import httpx
 import hashlib
 import json
@@ -22,6 +23,21 @@ from .contracts import Agent,Budget,Credentials,Member,AcceptInvitation,Policy,R
 from .kernel import create_agent,create_workflow,submit,detail,public_run,decoded,set_policy,cancel,decide
 from .store import Store,DomainError,row,rows,audit,verify_audit
 from .refunds import RefundRequestBody,RefundDecisionBody
+
+def client_address(peer: str, forwarded: str) -> str:
+    networks = [ip_network(value.strip()) for value in os.getenv("TRUSTED_PROXY_CIDRS","").split(",") if value.strip()]
+    if not networks:
+        return peer
+    try:
+        address = ip_address(peer)
+        for hop in reversed(forwarded.split(",")):
+            if not any(address in network for network in networks):
+                break
+            address = ip_address(hop.strip())
+        return str(address)
+    except ValueError:
+        return peer
+
 
 def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     s=store or Store()
@@ -70,6 +86,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
 
     def auth_limit(request: Request) -> None:
         client = request.client.host if request.client else "local"
+        client = client_address(client,request.headers.get("x-forwarded-for",""))
         digest = hashlib.sha256(("auth-rate:" + client).encode()).hexdigest()
         rate_limit(digest, 30, "Too many authentication attempts")
 
@@ -229,6 +246,9 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     @app.post(prefix+"/auth/login")
     def login_route(data:Credentials,request:Request):
         try:
+            account = json.dumps([data.organization.casefold(),data.username.casefold()])
+            digest = hashlib.sha256(("account:" + account).encode()).hexdigest()
+            rate_limit(digest, 30, "Too many authentication attempts")
             return login(s,data.organization,data.username,data.password)
         except DomainError as exc:
             if exc.status==401: logging.getLogger("agentkernel.security").warning("Authentication failed")

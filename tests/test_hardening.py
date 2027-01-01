@@ -33,3 +33,9 @@ class HardeningTests(unittest.TestCase):
             self.assertNotEqual(first,store.sign_head("tenant",2,"hash"))
             self.assertNotEqual(first,store.sign_head("other",1,"hash"))
 
+    def test_proxy_boundary(self):
+        from agentkernel.api import client_address
+        with patch.dict("os.environ", TRUSTED_PROXY_CIDRS="127.0.0.1/32"):
+            self.assertEqual(client_address("127.0.0.1","192.0.2.1, 192.0.2.2"),"192.0.2.2")
+            self.assertEqual(client_address("192.0.2.3","192.0.2.1"),"192.0.2.3")
+
