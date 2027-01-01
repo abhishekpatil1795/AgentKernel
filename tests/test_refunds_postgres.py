@@ -125,8 +125,12 @@ class RefundPostgresTests(unittest.TestCase):
             self.assertEqual(owner.status_code,201)
             owner_headers={"Authorization":"Bearer "+owner.json()["token"]}
             self.assertEqual(client.get("/api/v1/refunds/config",headers=owner_headers).json()["provider"],"local_fake")
-            member=client.post("/api/v1/members",headers=owner_headers,json={"username":"approver","password":"approver-password-123"})
+            member=client.post("/api/v1/members",headers=owner_headers,json={"username":"approver"})
             self.assertEqual(member.status_code,201)
+            from agentkernel.auth import issue_invitation
+            invitation=issue_invitation(self.store,member.json()["id"])
+            accepted=client.post("/api/v1/auth/accept",json={"invitation":invitation,"password":"approver-password-123"})
+            self.assertEqual(accepted.status_code,201)
             approver=client.post("/api/v1/auth/login",json={"organization":"Api Refund Org","username":"approver","password":"approver-password-123"})
             approver_headers={"Authorization":"Bearer "+approver.json()["token"]}
             idempotency_key="api-refund-request-once"

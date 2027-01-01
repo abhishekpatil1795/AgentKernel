@@ -146,9 +146,13 @@ class KernelTests(unittest.TestCase):
         self.assertNotIn("hidden-value",response.text)
 
     def member(self, organization="Acme", owner=None):
-        self.request("POST", "/members", owner, 201, json={
-            "username": "reviewer", "password": PASSWORD,
-        })
+        from agentkernel.auth import issue_invitation
+        invitation=self.request("POST", "/members", owner, 201, json={"username":"reviewer"})
+        self.assertNotIn("invitation",invitation)
+        token=issue_invitation(self.store,invitation["id"])
+        body={"invitation":token,"password":PASSWORD}
+        self.expect(self.client.post(API+"/auth/accept",json=body),201)
+        self.expect(self.client.post(API+"/auth/accept",json=body),401)
         return self.expect(self.client.post(f"{API}/auth/login", json={
             "organization": organization, "username": "reviewer", "password": PASSWORD,
         }))

@@ -589,11 +589,11 @@ function budgetEdit() {
     async data => { await api("/budgets", { method:"PUT", body:{ limit:Number(data.get("limit")) } }); closeDialog(); toast("Budget limit updated"); refresh(); });
 }
 function memberNew() {
-  formDialog("Create approver account", "The member will sign in using this organization, username and password. Use a unique password at least 10 characters long.",
-    input("Username", "username", { autocomplete:"off" }) + input("Password", "password", { type:"password", minlength:10, autocomplete:"new-password" }), "Create approver",
+  formDialog("Invite approver", "An independent administrator verifies the recipient and delivers their code.",
+    input("Username", "username", {autocomplete:"off"}), "Invite approver",
     async data => {
-      await api("/members", { method:"POST", body:Object.fromEntries(data) });
-      closeDialog(); toast("Approver created. Sign in separately using the new account.");
+      const result = await api("/members", {method:"POST", body:Object.fromEntries(data)});
+      openDialog("Invitation requested", "<p>Give this reference to your administrator</p><code>"+e(result.id)+"</code>");
     });
 }
 function demo() {
@@ -750,6 +750,14 @@ async function handle(event) {
         break;
       }
       case "budget-edit": budgetEdit(); break;
+      case "join":
+        formDialog("Accept invitation", "Use the code from your administrator.",
+          input("Invitation code","invitation",{autocomplete:"off"})+input("Your password","password",{type:"password",minlength:10,autocomplete:"new-password"}),
+          "Join workspace", async data => {
+            await api("/auth/accept",{method:"POST",auth:false,body:Object.fromEntries(data)});
+            closeDialog(); toast("Account created. Sign in with your new password.");
+          });
+        break;
       case "member-new": memberNew(); break;
       case "demo": demo(); break;
       case "audit-detail": auditDetail(id); break;

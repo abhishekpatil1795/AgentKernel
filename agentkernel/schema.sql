@@ -102,3 +102,9 @@ CREATE TABLE IF NOT EXISTS rate_limit_events (
 );
 CREATE INDEX IF NOT EXISTS rate_limit_digest ON rate_limit_events(digest);
 CREATE INDEX IF NOT EXISTS rate_limit_expiry ON rate_limit_events(occurred_at);
+
+CREATE TABLE IF NOT EXISTS invitations (
+ id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
+ username TEXT NOT NULL, digest TEXT UNIQUE, expires_at DOUBLE PRECISION NOT NULL,
+ UNIQUE(tenant_id,username)
+);

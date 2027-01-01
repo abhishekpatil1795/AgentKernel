@@ -12,6 +12,10 @@ class Credentials(Strict):
 
 class Member(Strict):
     username: str = Field(min_length=2,max_length=80,pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$")
+
+
+class AcceptInvitation(Strict):
+    invitation: str = Field(min_length=32,max_length=128)
     password: str = Field(min_length=10,max_length=128)
 
 Capability = Literal["model.generate","document.inspect","finance.record"]

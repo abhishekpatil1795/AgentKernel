@@ -11,3 +11,7 @@ class HardeningTests(unittest.TestCase):
         self.assertTrue(auth.key_permitted("POST", "/refunds", ("write",)))
         self.assertFalse(auth.key_permitted("GET", "/refunds", ("write",)))
 
+    def test_invitation_contract(self):
+        self.assertEqual(set(contracts.Member.model_fields), {"username"})
+        self.assertEqual(set(contracts.AcceptInvitation.model_fields), {"invitation", "password"})
+

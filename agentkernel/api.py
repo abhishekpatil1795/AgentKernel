@@ -17,8 +17,8 @@ from fastapi.responses import JSONResponse, FileResponse,PlainTextResponse,Redir
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .security import BoundedBody,WRITE_METHODS
-from .auth import Principal,add_member,login,logout,owner,register,resolve,create_api_key,revoke_api_key,session
-from .contracts import Agent,Budget,Credentials,Member,Policy,RunRequest,Workflow
+from .auth import Principal,invite,accept_invitation,login,logout,owner,register,resolve,create_api_key,revoke_api_key,session
+from .contracts import Agent,Budget,Credentials,Member,AcceptInvitation,Policy,RunRequest,Workflow
 from .kernel import create_agent,create_workflow,submit,detail,public_run,decoded,set_policy,cancel,decide
 from .store import Store,DomainError,row,rows,audit,verify_audit
 from .refunds import RefundRequestBody,RefundDecisionBody
@@ -79,7 +79,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         origin=request.headers.get("origin")
         if request.method in WRITE_METHODS and origin is not None and origin.lower()!=(hosted_origin or f"{request.url.scheme}://{request.headers.get('host','')}").lower():
             response=JSONResponse({"title":"Cross-origin write rejected","status":403},status_code=403)
-        elif request.method=="POST" and request.url.path.rstrip("/") in {prefix+"/auth/login",prefix+"/auth/register"}:
+        elif request.method=="POST" and request.url.path.rstrip("/") in {prefix+"/auth/login",prefix+"/auth/register",prefix+"/auth/accept"}:
             try:
                 from starlette.concurrency import run_in_threadpool
                 await run_in_threadpool(auth_limit, request)
@@ -279,7 +279,12 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         return logout(s,authorization[7:],p)
 
     @app.post(prefix+"/members",status_code=201)
-    def member_route(data:Member,p:Principal=P): return add_member(s,p,data.username,data.password)
+    def member_route(data:Member,p:Principal=P): return invite(s,p,data.username)
+
+    @app.post(prefix+"/auth/accept",status_code=201)
+    def accept_route(data:AcceptInvitation):
+        return accept_invitation(s,data.invitation,data.password)
+
     @app.post(prefix+"/api-keys",status_code=201)
     def api_key_create(data:dict, p:Principal=P):
         if set(data)-{"name","scopes","ttl_seconds"}: raise DomainError(422,"Invalid API key fields")

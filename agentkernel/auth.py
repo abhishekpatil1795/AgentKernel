@@ -119,17 +119,47 @@ def logout(store:Store,token:str,p:Principal)->dict:
 def owner(p:Principal)->None:
     if p.role!="owner": raise DomainError(403,"Owner permission required")
 
-def add_member(store:Store,p:Principal,username:str,password:str)->dict:
-    owner(p); u=id_(); pw=password_hash(password)
-    try:
-        with store.tx() as db:
-            if getattr(store,"hosted",False) and db.execute("SELECT count(*) FROM users WHERE tenant_id=?",(p.tenant_id,)).fetchone()[0]>=20:
-                raise DomainError(429,"Hosted demo member limit reached")
-            db.execute("INSERT INTO users VALUES(?,?,?,?,?)",(p.tenant_id,u,username.casefold(),pw,"approver"))
-            audit(db,p.tenant_id,"member.created",actor=p.user_id,member_id=u)
-    except sqlite3.IntegrityError as exc:
-        raise DomainError(409,"Username already exists") from exc
-    return {"id":u,"username":username,"role":"approver"}
+def invite(store, p, username):
+    owner(p)
+    invitation_id = id_()
+    with store.tx() as db:
+        db.execute("DELETE FROM invitations WHERE expires_at<=?", (time.time(),))
+        if db.execute("SELECT 1 FROM users WHERE tenant_id=? AND username=?", (p.tenant_id,username.casefold())).fetchone():
+            raise DomainError(409, "Already a member")
+        created = db.execute("""INSERT INTO invitations(id,tenant_id,username,expires_at)
+            VALUES(?,?,?,?) ON CONFLICT(tenant_id,username) DO NOTHING""",
+            (invitation_id,p.tenant_id,username.casefold(),time.time()+86400))
+        if not created.rowcount:
+            raise DomainError(409, "Invitation pending")
+        audit(db,p.tenant_id,"member.invited",actor=p.user_id,invitation=invitation_id)
+    return {"id":invitation_id,"username":username}
+
+
+def issue_invitation(store, invitation_id):
+    """Operator-only delivery after independent identity verification."""
+    token = secrets.token_urlsafe(32)
+    with store.tx() as db:
+        changed = db.execute("""UPDATE invitations SET digest=?,expires_at=?
+            WHERE id=? AND expires_at>?""",
+            (hashlib.sha256(token.encode()).hexdigest(),time.time()+900,invitation_id,time.time()))
+        if not changed.rowcount:
+            raise DomainError(404,"Invitation expired or missing")
+    return token
+
+
+def accept_invitation(store, token, password):
+    with store.tx() as db:
+        invite = db.execute("""DELETE FROM invitations WHERE digest=? AND expires_at>?
+            RETURNING tenant_id,username""",(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone()
+        if not invite:
+            raise DomainError(401,"Invalid or expired invitation")
+        tenant = invite["tenant_id"]
+        if getattr(store,"hosted",False) and db.execute("SELECT count(*) FROM users WHERE tenant_id=?",(tenant,)).fetchone()[0]>=20:
+            raise DomainError(429,"Hosted demo member limit reached")
+        user = id_()
+        db.execute("INSERT INTO users VALUES(?,?,?,?,?)",(tenant,user,invite["username"],password_hash(password),"approver"))
+        audit(db,tenant,"member.joined",member_id=user)
+        return {"id":user,"username":invite["username"],"role":"approver"}
 
 
 def key_permitted(method: str, path: str, scopes: tuple[str, ...]) -> bool:
