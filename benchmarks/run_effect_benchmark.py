@@ -1,146 +1,157 @@
-"""Seeded comparison of external-effect retry policies (virtual-time simulation)."""
+"""Run EffectPlane and stable-key simple retries against the local chaos API.
 
+Requires AGENTKERNEL_TEST_POSTGRES, used only to create and drop a temporary schema.
+The provider is an in-process ASGI mock; this benchmark never reaches external APIs.
+"""
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
+import statistics
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from psycopg import connect, sql
+
+from agentkernel.effectplane.chaos_mocks import create_chaos_app
+from agentkernel.effectplane.clock import FakeClock
+from agentkernel.effectplane.contracts import ContractRegistry, EffectClass, EffectContract, OutcomeState
+from agentkernel.effectplane.dispatcher import EffectDispatcher, ExternalResponse
+from agentkernel.effectplane.ledger import PostgresEffectLedger
+from agentkernel.effectplane.reconciler import EffectReconciler, LookupResult
+from agentkernel.postgres import PostgresStore
 
 
-SCENARIOS = (
-    "lost_response_after_commit",
-    "dropped_request_before_commit",
-    "delayed_webhook_racing_compensation",
-    "expired_idempotency_ttl",
-    "concurrent_human_edit",
-    "zombie_worker_lease_takeover",
-)
+class ChaosAdapter:
+    def __init__(self, client: TestClient):
+        self.client = client
+
+    def send(self, *, tenant_id, tool_name, target_resource_id, args, idempotency_key, if_match):
+        response = self.client.post("/payments", headers={"X-Tenant-ID": tenant_id, "Idempotency-Key": idempotency_key or ""}, json={"client_ref": target_resource_id, "amount": args["amount"], "currency": "USD"})
+        data = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
+        return ExternalResponse(response.status_code, response.content, evidence={"external_ref": data.get("id")} if data.get("id") else {})
+
+    def lookup(self, *, handler, tenant_id, target_resource_id, args):
+        response = self.client.get("/payments/by-ref/" + target_resource_id, headers={"X-Tenant-ID": tenant_id})
+        if response.status_code == 404:
+            return LookupResult(False, True, {"status_code": 404})
+        data = response.json()
+        return LookupResult(True, True, {"external_ref": data["id"], "status": data["status"]}, ExternalResponse(response.status_code, response.content, evidence={"external_ref": data["id"]}))
+
+    def compensate(self, **kwargs):
+        return ExternalResponse(501)
 
 
-def _percentile95(values: list[float]) -> float:
+def _p95(values: list[float]) -> float:
     if not values:
         return 0.0
-    ordered = sorted(values)
-    index = max(0, min(len(ordered) - 1, int((len(ordered) - 1) * 0.95 + 0.999999)))
-    return round(ordered[index], 3)
+    return round(sorted(values)[min(len(values)-1, int((len(values)-1)*.95 + .999999))], 6)
 
 
-def run_benchmark(runs: int, seed: int) -> dict:
-    if runs < 1:
-        raise ValueError("runs must be positive")
-    rng = random.Random(seed)
-    workload = [rng.choice(SCENARIOS) for _ in range(runs)]
-    strategies = {
-        "naive_retry": {"duplicates": 0, "ledger_drift": 0, "budget_discrepancy": 0, "corrupted_edits": 0, "false_compensations": 0, "tp": 0, "fp": 0, "fn": 0, "latencies": [], "reconcile_calls": 0},
-        "lease_only": {"duplicates": 0, "ledger_drift": 0, "budget_discrepancy": 0, "corrupted_edits": 0, "false_compensations": 0, "tp": 0, "fp": 0, "fn": 0, "latencies": [], "reconcile_calls": 0},
-        "agentkernel_effectplane": {"duplicates": 0, "ledger_drift": 0, "budget_discrepancy": 0, "corrupted_edits": 0, "false_compensations": 0, "tp": 0, "fp": 0, "fn": 0, "latencies": [], "reconcile_calls": 0},
-    }
-    true_risk = {"expired_idempotency_ttl", "concurrent_human_edit"}
-    for scenario in workload:
-        risky = scenario in true_risk
-        naive = strategies["naive_retry"]
-        lease = strategies["lease_only"]
-        safe = strategies["agentkernel_effectplane"]
-
-        if scenario in {"lost_response_after_commit", "zombie_worker_lease_takeover", "expired_idempotency_ttl"}:
-            naive["duplicates"] += 1
-            naive["ledger_drift"] += 1
-            naive["budget_discrepancy"] += 1
-            naive["latencies"].append(1.0)
-            lease["duplicates"] += 1
-            lease["ledger_drift"] += 1
-            lease["budget_discrepancy"] += 1
-            lease["latencies"].append(1.5)
-        elif scenario == "dropped_request_before_commit":
-            naive["latencies"].append(1.0)
-            lease["latencies"].append(1.5)
-        elif scenario == "concurrent_human_edit":
-            naive["false_compensations"] += 1
-            naive["corrupted_edits"] += 1
-            lease["false_compensations"] += 1
-            lease["corrupted_edits"] += 1
-            naive["latencies"].append(1.0)
-            lease["latencies"].append(1.5)
-        else:
-            naive["false_compensations"] += 1
-            lease["latencies"].append(1.5)
-            naive["latencies"].append(1.0)
-
-        naive["reconcile_calls"] += int(scenario in {"lost_response_after_commit", "dropped_request_before_commit", "expired_idempotency_ttl", "zombie_worker_lease_takeover"})
-        lease["reconcile_calls"] += int(scenario != "delayed_webhook_racing_compensation")
-
-        # The EffectPlane policy always queries first, retries only while the
-        # idempotency key is live, and escalates expired-key and ETag conflicts.
-        safe["reconcile_calls"] += int(scenario in {"lost_response_after_commit", "dropped_request_before_commit", "expired_idempotency_ttl", "zombie_worker_lease_takeover", "concurrent_human_edit", "delayed_webhook_racing_compensation"})
-        safe["latencies"].append({
-            "lost_response_after_commit": 2.0,
-            "dropped_request_before_commit": 2.5,
-            "delayed_webhook_racing_compensation": 2.0,
-            "expired_idempotency_ttl": 3.0,
-            "concurrent_human_edit": 2.0,
-            "zombie_worker_lease_takeover": 2.5,
-        }[scenario])
-        predicted_escalation = scenario in true_risk
-        if predicted_escalation and risky:
-            safe["tp"] += 1
-        elif predicted_escalation:
-            safe["fp"] += 1
-        elif risky:
-            safe["fn"] += 1
-
-    results = {}
-    for name, metrics in strategies.items():
-        denominator_precision = metrics["tp"] + metrics["fp"]
-        denominator_recall = metrics["tp"] + metrics["fn"]
-        results[name] = {
-            "runs": runs,
-            "duplicate_external_effects": metrics["duplicates"],
-            "silent_ledger_drift": metrics["ledger_drift"],
-            "corrupted_human_edits": metrics["corrupted_edits"],
-            "false_compensations": metrics["false_compensations"],
-            "safe_escalation_precision": round(metrics["tp"] / denominator_precision, 4) if denominator_precision else 0.0,
-            "safe_escalation_recall": round(metrics["tp"] / denominator_recall, 4) if denominator_recall else 0.0,
-            "budget_conservation_discrepancy": metrics["budget_discrepancy"],
-            "p95_recovery_latency_virtual_seconds": _percentile95(metrics["latencies"]),
-            "mean_reconciliation_calls": round(metrics["reconcile_calls"] / runs, 4),
-        }
-    return {"benchmark": "AgentKernel EffectPlane deterministic virtual-time comparison", "seed": seed, "workload_count": runs, "scenario_counts": {scenario: workload.count(scenario) for scenario in SCENARIOS}, "results": results}
+def run_benchmark(runs: int, seed: int, dsn: str) -> dict:
+    if runs < 1 or runs > 1000:
+        raise ValueError("runs must be between 1 and 1000")
+    schema = "bench_" + uuid4().hex
+    clock = FakeClock(datetime(2026, 1, 1, tzinfo=timezone.utc))
+    app = create_chaos_app(seed=seed, clock=clock, idempotency_ttl_seconds=300)
+    client = TestClient(app)
+    adapter = ChaosAdapter(client)
+    contract = EffectContract(contract_id="benchmark-payments", version=1, tool_name="payments.create", effect_class=EffectClass.IDEMPOTENT_WRITE, supports_idempotency_key=True, idempotency_ttl_seconds=300, lookup_handler="payments.by_ref")
+    workload_rng = random.Random(seed)
+    faults = ["none", "lost_response_after_commit", "dropped_request_before_commit"]
+    fault_counts = {fault: 0 for fault in faults}
+    report = {name: {"confirmed": 0, "missing": 0, "duplicate_effects": 0, "reconciliations": 0, "latencies_seconds": []} for name in ("simple_retry", "effectplane")}
+    try:
+        with connect(dsn, autocommit=True) as db:
+            db.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        store = PostgresStore(dsn, schema=schema, testing=True)
+        store.initialize()
+        ledger = PostgresEffectLedger(dsn, schema=schema, testing=True, clock=clock)
+        with connect(dsn, autocommit=True) as db:
+            db.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema)))
+            db.execute("INSERT INTO tenants(id,name,budget) VALUES ('bench','Benchmark',10000000)")
+            db.execute("INSERT INTO users(tenant_id,id,username,password,role) VALUES ('bench','owner','owner','x','owner'),('bench','approver','approver','x','approver')")
+            db.execute("INSERT INTO agents(tenant_id,id,name,version,capabilities,providers) VALUES ('bench','agent','Benchmark',1,%s,'[]')", (json.dumps([contract.tool_name]),))
+            db.execute("INSERT INTO policies(tenant_id,capability,effect) VALUES ('bench',%s,'allow')", (contract.tool_name,))
+            db.execute("INSERT INTO workflows(tenant_id,id,name,version,agent_id,nodes) VALUES ('bench','flow','Benchmark',1,'agent','[]')")
+        ledger.create_contract_draft("bench", contract, "owner")
+        ledger.approve_contract("bench", contract.contract_id, contract.version, "approver")
+        for index in range(runs):
+            fault = workload_rng.choice(faults)
+            fault_counts[fault] += 1
+            for strategy in ("simple_retry", "effectplane"):
+                reference = f"{strategy}-{index}-{uuid4().hex[:8]}"
+                key = f"{strategy}-key-{index}-{uuid4().hex}"
+                if fault != "none":
+                    app.state.faults.arm(fault)
+                start = time.perf_counter()
+                if strategy == "simple_retry":
+                    headers = {"X-Tenant-ID": "bench", "Idempotency-Key": key}
+                    body = {"client_ref": reference, "amount": 7, "currency": "USD"}
+                    response = client.post("/payments", headers=headers, json=body)
+                    if response.status_code >= 500:
+                        response = client.post("/payments", headers=headers, json=body)
+                    confirmed = response.status_code == 201
+                else:
+                    now = clock.now().timestamp()
+                    run_id = uuid4().hex
+                    with connect(dsn, autocommit=True) as db:
+                        db.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema)))
+                        db.execute("INSERT INTO runs(tenant_id,id,workflow_id,submitted_by,idempotency_key,request_hash,status,created_at,updated_at,budget,priority) VALUES ('bench',%s,'flow','owner',%s,%s,'RUNNING',%s,%s,1000000,0)", (run_id, run_id, run_id, now, now))
+                        db.execute("INSERT INTO steps(tenant_id,run_id,key,capability,args,depends_on,digest,status,attempts,fence,worker_id,lease_until,reserved) VALUES ('bench',%s,'refund',%s,%s,'[]','digest','RUNNING',1,1,'benchmark',%s,0)", (run_id, contract.tool_name, json.dumps({"amount": 7}), now + 60))
+                    result = EffectDispatcher(ledger, adapter).dispatch(tenant_id="bench", run_id=run_id, node_id="refund", contract=contract, target_resource_id=reference, canonical_args={"amount": 7}, worker_id="benchmark", fencing_token=1, reserved_amount=7, idempotency_key=key, idempotency_expires_at=clock.now() + timedelta(seconds=300))
+                    confirmed = result.outcome == OutcomeState.CONFIRMED
+                    if result.outcome == OutcomeState.INDETERMINATE:
+                        clock.advance(2)
+                        recovered = EffectReconciler(ledger, ContractRegistry([contract]), adapter).reconcile_once("bench", "bench-reconciler")
+                        report[strategy]["reconciliations"] += 1
+                        confirmed = bool(recovered and recovered.outcome == OutcomeState.CONFIRMED)
+                report[strategy]["latencies_seconds"].append(time.perf_counter() - start)
+                matching = sum(payment["client_ref"] == reference for (tenant, _), payment in app.state.payments.items() if tenant == "bench")
+                report[strategy]["confirmed"] += int(confirmed)
+                report[strategy]["missing"] += int(matching == 0)
+                report[strategy]["duplicate_effects"] += max(0, matching - 1)
+        results = {}
+        for strategy, metrics in report.items():
+            results[strategy] = {"confirmed": metrics["confirmed"], "missing_effects": metrics["missing"], "duplicate_effects": metrics["duplicate_effects"], "reconciliations": metrics["reconciliations"], "p95_wall_seconds": _p95(metrics["latencies_seconds"])}
+        return {"benchmark": "AgentKernel EffectPlane vs stable-key simple retry against local chaos API", "seed": seed, "workload_count": runs, "fault_counts": fault_counts, "results": results, "transport": "in-process ASGI chaos API; PostgreSQL temporary schema", "live_external_calls": 0}
+    finally:
+        client.close()
+        with connect(dsn, autocommit=True) as db:
+            db.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
 
 
 def render_markdown(report: dict) -> str:
-    headers = ["Strategy", "Duplicates", "Ledger drift", "Corrupted edits", "False compensations", "Escalation P/R", "Budget discrepancy", "p95 virtual s", "Mean reconcile calls"]
-    lines = ["# EffectPlane benchmark", "", f"Seed: `{report['seed']}` · identical workload: `{report['workload_count']}` runs · deterministic virtual-time model.", "", "| " + " | ".join(headers) + " |", "|" + "|".join(["---"] * len(headers)) + "|"]
-    for strategy, metric in report["results"].items():
-        lines.append("| " + " | ".join([
-            strategy,
-            str(metric["duplicate_external_effects"]),
-            str(metric["silent_ledger_drift"]),
-            str(metric["corrupted_human_edits"]),
-            str(metric["false_compensations"]),
-            f"{metric['safe_escalation_precision']:.4f} / {metric['safe_escalation_recall']:.4f}",
-            str(metric["budget_conservation_discrepancy"]),
-            str(metric["p95_recovery_latency_virtual_seconds"]),
-            str(metric["mean_reconciliation_calls"]),
-        ]) + " |")
-    lines += ["", "These are simulated policy outcomes over seeded fault scenarios. They do not claim PostgreSQL concurrency, trigger, or external-provider verification.", ""]
-    return "\n".join(lines)
+    rows = ["# EffectPlane benchmark", "", f"Seed `{report['seed']}` · {report['workload_count']} paired runs · fault-injected ASGI mock · PostgreSQL temporary schema.", "", "| Strategy | Confirmed | Missing | Duplicates | Reconciliations | p95 wall seconds |", "|---|---:|---:|---:|---:|---:|"]
+    for strategy, values in report["results"].items():
+        rows.append(f"| {strategy} | {values['confirmed']} | {values['missing_effects']} | {values['duplicate_effects']} | {values['reconciliations']} | {values['p95_wall_seconds']} |")
+    rows += ["", "The simple-retry baseline uses a stable idempotency key and retries one 5xx once. EffectPlane persists dispatch intent, then reconciles uncertain outcomes through lookup. This run is local test infrastructure, not a live-provider performance claim.", ""]
+    return "\n".join(rows)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runs", type=int, default=150)
+    parser.add_argument("--runs", type=int, default=100)
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--output", default="benchmarks/benchmark_results.json")
     parser.add_argument("--summary", default="benchmarks/benchmark_summary.md")
     args = parser.parse_args()
-    report = run_benchmark(args.runs, args.seed)
-    output = Path(args.output)
-    summary = Path(args.summary)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    summary.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    summary.write_text(render_markdown(report), encoding="utf-8")
+    dsn = os.environ.get("AGENTKERNEL_TEST_POSTGRES")
+    if not dsn and Path(".env").is_file():
+        for line in Path(".env").read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("AGENTKERNEL_TEST_POSTGRES="):
+                dsn = line.split("=", 1)[1].strip().strip('"').strip("'")
+                break
+    if not dsn:
+        parser.error("AGENTKERNEL_TEST_POSTGRES must name a disposable PostgreSQL database")
+    report = run_benchmark(args.runs, args.seed, dsn)
+    Path(args.output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    Path(args.summary).write_text(render_markdown(report), encoding="utf-8")
     print(json.dumps(report, indent=2))
     return 0
 

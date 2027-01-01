@@ -112,8 +112,10 @@ The seeded benchmark compares naive retries, database lease fencing alone, and E
 - The hosted worker and reconciler currently run in the same service process; this is not a claim of multi-region or production scheduler guarantees.
 - Contract approval, tenant scope, current database state, and fencing remain runtime requirements. A drafted contract is never executable by itself.
 - PostgreSQL locking and trigger behavior must be verified on PostgreSQL; SQLite tests do not prove those guarantees.
-- Enterprise SSO/OIDC, scoped API keys, production backup automation, isolated API/worker/reconciler services, full monitoring/alert delivery, a real-system comparative benchmark, and a full visual screenshot/Lighthouse suite are not complete.
+- Enterprise SSO/OIDC, scoped API keys, production backup automation, isolated API/worker/reconciler services, full monitoring/alert delivery, production-scale concurrency/load benchmarking, and a full visual screenshot/Lighthouse suite are not complete. The current comparative benchmark uses a local flaky API and one process; it is not a provider or production load test.
 
 For design details, start with the [architecture](docs/architecture.md), [threat model](docs/threat-model.md), [EffectPlane runtime guide](docs/effectplane-runtime.md), and [extension guide](docs/effectplane-extensions.md).
 
 The [refund quickstart](docs/refund-quickstart.md) documents the PostgreSQL API flow, policy defaults, Stripe test mode boundary and stable idempotency key requirements.
+
+Run the local system benchmark with `make benchmark`. It reads only `AGENTKERNEL_TEST_POSTGRES` from the process environment or `.env`, creates and drops a temporary schema, and sends requests only to the in-process chaos API. It does not call Stripe or model providers. Results are written to `benchmarks/benchmark_results.json` and `benchmarks/benchmark_summary.md`.

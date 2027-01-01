@@ -8,4 +8,4 @@ api:
 worker:
 	python -m agentkernel.worker
 benchmark:
-	python -m benchmarks.local --runs 100 --workers 4
+	python -m benchmarks.run_effect_benchmark --runs 100 --seed 17
