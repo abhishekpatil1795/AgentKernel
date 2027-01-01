@@ -169,29 +169,33 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         app.state.refund_service=refund_service
         @app.post(prefix+"/stripe/webhook")
         async def stripe_webhook(request:Request):
-            secret=os.environ.get("STRIPE_WEBHOOK_SECRET","")
-            if not secret: raise DomainError(503,"Stripe webhook signing secret is not configured")
+            raw = await request.body()
             try:
-                raw = await request.body()
-                event=verify_event(raw,request.headers.get("stripe-signature"),secret)
-                if event.get("livemode") is True:
-                    raise InvalidStripeSignature("Live Stripe events are disabled")
-            except InvalidStripeSignature as exc:
-                raise DomainError(400,str(exc)) from exc
+                tenant = json.loads(raw)["data"]["object"]["metadata"]["agentkernel_tenant"]
+                secret = json.loads(os.getenv("STRIPE_WEBHOOK_SECRETS","{}"))[tenant]
+                event = verify_event(raw, request.headers.get("stripe-signature"), secret)
+            except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                raise DomainError(401,"Invalid Stripe webhook authentication") from exc
+            if event.get("livemode") is not False or event["type"] not in {"refund.created","refund.updated","refund.failed"}:
+                raise DomainError(422,"Unsupported test event")
+            status = event["data"]["object"].get("status")
+            if status not in {"succeeded","failed","canceled","pending","requires_action"} or (
+                    event["type"]=="refund.failed" and status!="failed"):
+                raise DomainError(422,"Invalid refund status")
             from starlette.concurrency import run_in_threadpool
             try:
                 await run_in_threadpool(refund_service.apply_webhook, event, raw)
             except ValueError as exc:
                 raise DomainError(422, "Stripe refund evidence does not match the request") from exc
             with s.tx() as db:
-                inserted=db.execute("INSERT INTO stripe_webhook_events(event_id,event_type,received_at) VALUES(?,?,?) ON CONFLICT(event_id) DO NOTHING",(event["id"],event["type"],time.time())).rowcount
+                inserted=db.execute("INSERT INTO stripe_webhook_events(event_id,event_type,received_at) VALUES(?,?,?) ON CONFLICT(event_id) DO NOTHING",(json.dumps([tenant,event["id"]]),event["type"],time.time())).rowcount
             return {"received":True,"duplicate":inserted==0}
         app.state.effectplane_ledger=effect_ledger
         app.state.effectplane_runtime=effect_runtime
         app.include_router(create_effectplane_router(
             effect_ledger,
             principal,
-            webhook_secret=os.environ.get("EFFECTPLANE_WEBHOOK_SECRET").encode() if os.environ.get("EFFECTPLANE_WEBHOOK_SECRET") else None,
+            webhook_secrets=json.loads(os.getenv("EFFECTPLANE_WEBHOOK_SECRETS","{}")),
             reconciler=effect_runtime.reconciler(),
         ))
         @app.post(prefix+"/refunds",status_code=201)

@@ -25,7 +25,7 @@ def create_effectplane_router(
     ledger: PostgresEffectLedger,
     principal_dependency,
     *,
-    webhook_secret: bytes | None,
+    webhook_secrets: dict[str,str],
     reconciler: EffectReconciler | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/effectplane", tags=["EffectPlane"])
@@ -82,8 +82,6 @@ def create_effectplane_router(
 
     @router.post("/webhooks")
     async def webhook(request: Request, signature: str | None = Header(default=None, alias="X-EffectPlane-Signature")):
-        if not webhook_secret:
-            raise HTTPException(503, "Signed EffectPlane webhooks are not configured")
         if not signature:
             raise HTTPException(401, "Signed webhook required")
         raw = await request.body()
@@ -96,18 +94,29 @@ def create_effectplane_router(
             raise HTTPException(422, "Webhook envelope is invalid") from exc
         if not all(isinstance(value, str) and value for value in (tenant_id, intent_id, webhook_id)):
             raise HTTPException(422, "Webhook envelope is invalid")
-        if reconciler:
-            accepted = reconciler.ingest_webhook(tenant_id=tenant_id, intent_id=intent_id, webhook_id=webhook_id, body=raw, signature=signature, secret=webhook_secret)
-        else:
-            import hashlib
-            import hmac
-            expected = hmac.new(webhook_secret, raw, hashlib.sha256).hexdigest()
-            if not hmac.compare_digest(expected, signature):
-                raise HTTPException(401, "Webhook signature is invalid")
-            intent = ledger.get_intent(tenant_id, intent_id)
-            if not intent:
-                raise HTTPException(404, "Effect intent not found")
-            accepted = ledger.record_result(tenant_id=tenant_id, intent_id=intent_id, fencing_token=intent["fencing_token"], outcome=OutcomeState.CONFIRMED, receipt_kind="WEBHOOK", evidence=event, raw_body=raw, dedupe_key="webhook:" + webhook_id, verified_webhook=True)
+        import hmac
+        import time
+        secret=webhook_secrets.get(tenant_id)
+        if not secret or not hmac.compare_digest(hmac.digest(secret.encode(),raw,"sha256").hex().encode(),signature.encode()):
+            raise HTTPException(401,"Invalid webhook signature")
+        timestamp=event.get("timestamp")
+        if type(timestamp) is not int or abs(time.time()-timestamp)>300:
+            raise HTTPException(401,"Expired webhook")
+        if event.get("event")!="payment.confirmed" or event.get("status")!="CONFIRMED":
+            raise HTTPException(422,"Only confirmed payments can settle an intent")
+        from uuid import UUID
+        try:
+            intent_id=str(UUID(intent_id))
+        except ValueError as exc:
+            raise HTTPException(422,"Invalid intent") from exc
+        intent=ledger.get_intent(tenant_id,intent_id)
+        if not intent or intent["contract_id"]=="agentkernel-refund":
+            raise HTTPException(404,"Payment intent unavailable")
+        if intent["operation_handler"]!="payments.create" or event.get("digest")!=intent["canonical_payload_sha256"]:
+            raise HTTPException(409,"Payment does not match intent")
+        accepted=ledger.record_result(tenant_id=tenant_id,intent_id=intent_id,
+            fencing_token=intent["fencing_token"],outcome=OutcomeState.CONFIRMED,
+            receipt_kind="WEBHOOK",evidence=event,raw_body=raw,dedupe_key="webhook:"+webhook_id,verified_webhook=True)
         if not accepted:
             return {"accepted": True, "duplicate": True}
         return {"accepted": True, "duplicate": False}
