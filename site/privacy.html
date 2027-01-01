@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Privacy draft | AgentKernel</title>
+  <meta name="description" content="Draft privacy notice for AgentKernel, pending legal and operational review.">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="limits">
+    <nav class="limits-nav" aria-label="Page navigation">
+      <div class="brand"><img class="brand-mark" src="./brand-mark.svg" alt=""><span>Agent<span class="brand-accent">Kernel</span><small>Privacy draft</small></span></div>
+      <div class="page-actions"><button class="icon-button" id="theme-toggle" type="button" aria-pressed="false">Use dark theme</button><a class="secondary" href="./index.html">Back to site</a></div>
+    </nav>
+    <p class="status status-pending">Draft · legal review required</p>
+    <h1>Privacy notice</h1>
+    <p class="lede">This draft describes the questions AgentKernel must answer before onboarding businesses or processing customer information. It is not an effective privacy notice.</p>
+    <section class="limits-grid" aria-label="Privacy notice draft sections">
+      <article class="limits-card"><h2>Data the service may handle</h2><p>Workspace account details, refund request identifiers and amounts, approval decisions, audit events, API-key metadata, and integration responses. Businesses must not send unnecessary payment details or sensitive customer information.</p></article>
+      <article class="limits-card"><h2>Why data is used</h2><p>Proposed purposes include operating the workspace, enforcing refund policy and approvals, reconciling payment outcomes, securing access, and maintaining audit records. The operator must confirm the final purposes and lawful bases.</p></article>
+      <article class="limits-card"><h2>Service providers and transfers</h2><p>Potential providers include hosting, PostgreSQL, identity, model, monitoring, and payment services. The operator must list the providers actually enabled, their locations, subprocessors, and transfer safeguards before launch.</p></article>
+      <article class="limits-card"><h2>Retention, access, and deletion</h2><p>Retention periods, deletion workflows, backup expiry, customer export, and data-subject request procedures are not finalized. These controls need an owner, tested implementation, and legally reviewed timelines.</p></article>
+      <article class="limits-card"><h2>Security and incidents</h2><p>Access controls, audit history, rate limits, and recovery procedures are under development. The operator must document incident contacts, notification timelines, and the limits of the security controls in use.</p></article>
+      <article class="limits-card"><h2>Contact and effective date</h2><p>Privacy contact, controller identity, jurisdiction-specific rights, complaint authority, and effective date are deliberately left for the business owner and legal counsel to complete.</p></article>
+    </section>
+    <aside class="limits-callout"><p><strong>Do not use this draft to collect customer data.</strong> Publish a final notice only after the operator has confirmed the data flows, configured providers, retention, rights handling, and legal review.</p></aside>
+    <p class="limits-foot">Draft for review · not legal advice · <a href="./terms.html">Terms draft</a> · <a href="./limits.html">Product limits</a></p>
+  </main>
+  <script>
+    const toggle = document.querySelector("#theme-toggle");
+    try { const saved = localStorage.getItem("agentkernel-theme"); if (["light", "dark"].includes(saved)) document.documentElement.dataset.theme = saved; } catch {}
+    function syncTheme() { const dark = document.documentElement.dataset.theme === "dark"; toggle.setAttribute("aria-pressed", String(dark)); toggle.textContent = dark ? "Use light theme" : "Use dark theme"; }
+    toggle.addEventListener("click", () => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; try { localStorage.setItem("agentkernel-theme", document.documentElement.dataset.theme); } catch {} syncTheme(); });
+    syncTheme();
+  </script>
+</body>
+</html>
