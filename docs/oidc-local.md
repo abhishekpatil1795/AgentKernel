@@ -1,9 +1,9 @@
 # Local Keycloak OIDC
 
-`docker compose up --build -d` starts Keycloak at `http://localhost:8081`. The imported `agentkernel` realm has a confidential authorization-code client with PKCE. Local-only credentials are in `ops/keycloak/agentkernel-realm.json`; do not use them outside the local test stack.
+Local Compose uses an authorization-code client with PKCE at `http://localhost:8081/realms/agentkernel`. Local credentials are for disposable development only.
 
-Provision a tenant whose name matches `OIDC_TENANT_NAME` (default `agentkernel-oidc-demo`) and a local AgentKernel user whose username matches the Keycloak `preferred_username` claim. The local realm test identity is `oidc-approver`. Use the sign-in screen's **Continue with single sign-on** link.
+Use the tenant named by `OIDC_TENANT_NAME` and a provisioned local identity. For an approver, complete invitation enrollment first. A trusted administrator must verify the pair of issuer and stable subject with the identity provider, then insert `issuer, subject, tenant_id, user_id` into `oidc_identities` using parameterized SQL. The issuer is the exact configured issuer without a trailing slash. Each issuer and subject maps to one local identity. Display names and email addresses confer no access.
 
-The API stores the one-time state, nonce and PKCE verifier in the shared database with a five-minute expiry. The callback atomically consumes that state, then validates the ID-token signature, issuer, audience, expiry and nonce before mapping the identity to a pre-provisioned user. It hands the standard AgentKernel session to the app and removes the fragment from browser history. A replayed callback or a user without an existing tenant/username mapping is rejected.
+The login request saves the nonce and PKCE verifier with a five-minute one-use state and binds it to an HttpOnly SameSite=Lax cookie. The callback checks the cookie before consuming state. It validates the token and looks up the provisioned subject. Browser navigation returns to the root with an HttpOnly SameSite=Strict session cookie. HTTPS redirects enable the Secure flag. Cookie writes require an exact origin. Use HTTPS, a unique client secret and a managed issuer outside local development.
 
-The local callback flow was exercised in Chromium and the returned session was accepted by `/api/v1/dashboard`. Production deployment still requires a managed issuer, unique client secret, HTTPS callback, and shared state/session operations appropriate to the deployment topology.
+Run `npm run test:oidc` after provisioning the test identity. The mocked unit flow runs without Keycloak.
