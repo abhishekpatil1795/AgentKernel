@@ -33,11 +33,13 @@ def start_worker(store, *, effect_runtime=None, refund_service=None):
                 if refund_service is not None:
                     refund_service.run_pending(reconcile=False)
                     refund_service.run_pending(reconcile=True)
-                task=claim(store,worker,30)
+                task=claim(store,worker,60)
                 if not task:
                     stop.wait(3)
                     continue
-                process_claim(store,task,effect_runtime)
+                from .worker import heartbeat
+                with heartbeat(store,task,60):
+                    process_claim(store,task,effect_runtime)
             except Exception:
                 logging.getLogger("agentkernel.cloud").warning("Worker operation failed; lease will be recovered")
                 stop.wait(5)

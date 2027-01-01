@@ -67,6 +67,15 @@ class KernelTests(unittest.TestCase):
         h.update(kwargs.pop("headers", {}))
         return self.expect(self.client.request(method, API + path, headers=h, **kwargs), status)
 
+    def test_renewal_fenced(self):
+        from agentkernel.kernel import renew_lease
+        from dataclasses import replace
+        self.policy()
+        self.submit(self.workflow())
+        task=claim(self.store,"heartbeat",30)
+        self.assertTrue(renew_lease(self.store,task,60))
+        self.assertFalse(renew_lease(self.store,replace(task,fence=task.fence+1),60))
+
     def test_logout_revokes_only_current_session(self):
         second = self.expect(self.client.post(f"{API}/auth/login", json={
             "organization": "Acme", "username": "owner", "password": PASSWORD,

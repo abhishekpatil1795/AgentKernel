@@ -336,3 +336,13 @@ def finish(s:Store,c:Claim,result:dict|None,error:str|None=None)->bool:
         audit(db,t,"task.completed",r,step=k,fence=c.fence,cost=COST[st["capability"]],result_hash=hash_(result),**usage)
         refresh(db,t,r)
         return True
+
+
+def renew_lease(store, task: Claim, seconds: float) -> bool:
+    with store.tx() as db:
+        now = time.time()
+        updated = db.execute("""UPDATE steps SET lease_until=?
+            WHERE tenant_id=? AND run_id=? AND key=? AND worker_id=? AND fence=?
+            AND status='RUNNING' AND lease_until>?""",
+            (now+seconds,task.tenant_id,task.run_id,task.key,task.worker_id,task.fence,now))
+        return updated.rowcount == 1

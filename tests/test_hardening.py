@@ -23,3 +23,6 @@ class HardeningTests(unittest.TestCase):
                     worker.work(Mock(),"worker",60,0.1)
             self.assertEqual(claim.call_count,2)
 
+    def test_lease_heartbeat(self):
+        from agentkernel.kernel import renew_lease
+        self.assertTrue(callable(renew_lease))

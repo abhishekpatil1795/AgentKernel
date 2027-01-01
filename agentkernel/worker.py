@@ -5,11 +5,35 @@ import json
 import logging
 import os
 import signal
+import threading
+from contextlib import contextmanager
+from .kernel import renew_lease
 import sqlite3
 import psycopg
 import time
 from .kernel import claim,execute,finish
 from .store import Store,id_
+
+@contextmanager
+def heartbeat(store, task, lease):
+    stop = threading.Event()
+
+    def renew():
+        while not stop.wait(lease / 3):
+            try:
+                if not renew_lease(store, task, lease):
+                    return
+            except (sqlite3.OperationalError, psycopg.Error):
+                logging.getLogger(__name__).warning("Lease renewal failed")
+
+    thread = threading.Thread(target=renew, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=2)
+
 
 def work(store:Store,worker_id:str,lease:float,poll:float,delay:float=0,once:bool=False,effect_runtime=None,refund_service=None)->None:
     stopped=False
@@ -22,15 +46,18 @@ def work(store:Store,worker_id:str,lease:float,poll:float,delay:float=0,once:boo
         try:
             if refund_service is not None:
                 refund_service.run_pending(reconcile=False)
+            if effect_runtime is not None:
+                lease=max(60,lease)
             c=claim(store,worker_id,lease)
             if c:
                 print(json.dumps({"event":"claimed","worker":worker_id,"run_id":c.run_id,"step":c.key,"fence":c.fence}),flush=True)
                 if delay: time.sleep(delay)
-                if effect_runtime is not None and effect_runtime.dispatch_claim(c): pass
-                else:
-                    try: result=execute(c)
-                    except (ValueError,RuntimeError): finish(store,c,None,"Execution failed")
-                    else: finish(store,c,result)
+                with heartbeat(store,c,lease):
+                    if effect_runtime is not None and effect_runtime.dispatch_claim(c): pass
+                    else:
+                        try: result=execute(c)
+                        except (ValueError,RuntimeError): finish(store,c,None,"Execution failed")
+                        else: finish(store,c,result)
             elif not once: time.sleep(poll)
         except (psycopg.OperationalError, psycopg.InterfaceError, sqlite3.OperationalError):
             logging.getLogger(__name__).warning("Database unavailable, retrying worker poll")
@@ -43,7 +70,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--db",default=None)
     p.add_argument("--id",default=None)
-    p.add_argument("--lease",type=float,default=10)
+    p.add_argument("--lease",type=float,default=60)
     p.add_argument("--poll",type=float,default=.2)
     p.add_argument("--delay",type=float,default=0,help="Local fault-injection delay before execution")
     p.add_argument("--once",action="store_true")
