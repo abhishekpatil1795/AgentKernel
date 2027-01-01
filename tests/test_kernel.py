@@ -67,6 +67,33 @@ class KernelTests(unittest.TestCase):
         h.update(kwargs.pop("headers", {}))
         return self.expect(self.client.request(method, API + path, headers=h, **kwargs), status)
 
+    def test_cookie_requires_browser_session(self):
+        key = self.request("POST","/api-keys",status=201,json={"name":"reader","scopes":["read"]})
+        self.client.cookies.set("ak_session",key["token"])
+        self.expect(self.client.get(API+"/auth/session"),401)
+
+    def test_oidc_subject_session(self):
+        from unittest.mock import patch
+        import os
+        issuer="https://id.example"
+        config={"OIDC_ISSUER":issuer,"OIDC_CLIENT_ID":"example","OIDC_CLIENT_SECRET":"fixture",
+                "OIDC_REDIRECT_URI":"http://testserver/api/v1/auth/oidc/callback","OIDC_TENANT_NAME":"Acme"}
+        with self.store.tx() as db:
+            db.execute("INSERT INTO oidc_identities VALUES(?,?,?,?)",
+                       (issuer,"subject-a",self.me["tenant_id"],self.me["user_id"]))
+        with patch.dict(os.environ,config), patch("agentkernel.oidc.discovery",return_value={}), patch("agentkernel.oidc.exchange",return_value={"sub":"subject-a","preferred_username":"different"}):
+            with patch("agentkernel.oidc.start",return_value=(issuer+"/login","abc","nonce:verifier")):
+                self.client.get(API+"/auth/oidc/start",follow_redirects=False)
+            callback=API+"/auth/oidc/callback?state=abc&code=fixture"
+            response=self.client.get(callback,follow_redirects=False)
+            self.assertEqual(response.status_code,303)
+            self.assertEqual(response.headers["location"],"/")
+            self.assertIn("HttpOnly",response.headers["set-cookie"])
+            identity=self.expect(self.client.get(API+"/auth/session"))
+            self.assertEqual(identity["user_id"],self.me["user_id"])
+            self.assertNotIn("token",identity)
+            self.expect(self.client.get(callback),401)
+
     def test_anchor_verification(self):
         from unittest.mock import patch
         from agentkernel.store import verify_audit

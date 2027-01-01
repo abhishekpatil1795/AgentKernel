@@ -253,7 +253,10 @@ def create_app(
         if not authorization and request.cookies.get("ak_session"):
             if request.method in WRITE_METHODS and not request.headers.get("origin"):
                 raise DomainError(403, "Cookie writes require a same-origin browser")
-            return resolve(s, request.cookies["ak_session"])
+            identity = resolve(s, request.cookies["ak_session"])
+            if identity.api_key:
+                raise DomainError(401, "Browser session required")
+            return identity
         if not authorization or not authorization.startswith("Bearer "):
             raise DomainError(401, "Bearer token required")
         token = authorization[7:]
