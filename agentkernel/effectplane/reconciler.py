@@ -233,12 +233,27 @@ class EffectReconciler:
             evidence = json.loads(body)
         except (ValueError, UnicodeDecodeError):
             return False
-        if evidence.get("tenant_id") != tenant_id:
+        if not isinstance(evidence, dict) or evidence.get("tenant_id") != tenant_id:
+            return False
+        payment = evidence.get("payment")
+        timestamp = evidence.get("timestamp")
+        if (
+            evidence.get("event") != "payment.confirmed"
+            or not isinstance(payment, dict)
+            or payment.get("status") != "CONFIRMED"
+            or type(timestamp) is not int
+            or abs(self.ledger.clock.now().timestamp() - timestamp) > 300
+        ):
+            return False
+        intent = self.ledger.get_intent(tenant_id, intent_id)
+        if (
+            not intent
+            or intent["operation_handler"] != "payments.create"
+            or intent["target_resource_id"] != payment.get("client_ref")
+            or intent["canonical_args"].get("amount") != payment.get("amount")
+        ):
             return False
         if fencing_token is None:
-            intent = self.ledger.get_intent(tenant_id, intent_id)
-            if not intent:
-                return False
             fencing_token = intent["fencing_token"]
         return self.ledger.record_result(
             tenant_id=tenant_id,

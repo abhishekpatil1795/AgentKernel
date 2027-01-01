@@ -131,6 +131,7 @@ def create_chaos_app(
         body = {
             "tenant_id": tenant_id,
             "event": "payment.confirmed",
+            "timestamp": int(now().timestamp()),
             "payment": payment,
         }
         encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
