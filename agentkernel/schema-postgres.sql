@@ -123,3 +123,8 @@ CREATE TABLE IF NOT EXISTS oidc_identities (
  issuer TEXT NOT NULL, subject TEXT NOT NULL, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
  PRIMARY KEY(issuer,subject), FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
 );
+
+CREATE TABLE IF NOT EXISTS enrolled_approvers (
+ tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,user_id), FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
+);

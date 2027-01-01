@@ -67,6 +67,15 @@ class KernelTests(unittest.TestCase):
         h.update(kwargs.pop("headers", {}))
         return self.expect(self.client.request(method, API + path, headers=h, **kwargs), status)
 
+    def test_legacy_approver_needs_enrollment(self):
+        from agentkernel.auth import Principal, session, password_hash
+        with self.store.tx() as db:
+            tenant = self.me["tenant_id"]
+            db.execute("INSERT INTO users VALUES(?,?,?,?,?)",(tenant,"legacy","legacy",password_hash(PASSWORD),"approver"))
+            old = session(db,Principal(tenant,"legacy","approver"))
+        self.request("GET","/approvals",old,403)
+        self.member("Acme")
+
     def test_cookie_requires_browser_session(self):
         key = self.request("POST","/api-keys",status=201,json={"name":"reader","scopes":["read"]})
         self.client.cookies.set("ak_session",key["token"])

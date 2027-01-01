@@ -127,12 +127,17 @@ def resolve(store: Store | PostgresStore, token: str) -> Principal:
             (hashlib.sha256(token.encode()).hexdigest(), time.time()),
         ).fetchone()
         if user:
+            if user["role"] == "approver" and not db.execute(
+                "SELECT 1 FROM enrolled_approvers WHERE tenant_id=? AND user_id=?",
+                (user["tenant_id"], user["id"]),
+            ).fetchone():
+                raise DomainError(403, "Independent approver enrollment required")
             return Principal(user["tenant_id"], user["id"], user["role"])
         key = db.execute(
             "SELECT k.*,u.role FROM api_keys k JOIN users u ON u.tenant_id=k.tenant_id AND u.id=k.user_id WHERE k.digest=? AND k.revoked_at IS NULL AND k.expires_at>?",
             (digest, time.time()),
         ).fetchone()
-    if not key:
+    if not key or key["role"] != "owner":
         raise DomainError(401, "Invalid or expired bearer token")
     import json
 
@@ -287,6 +292,7 @@ def accept_invitation(store, token, password):
             "INSERT INTO users VALUES(?,?,?,?,?)",
             (tenant, user, invite["username"], password_hash(password), "approver"),
         )
+        db.execute("INSERT INTO enrolled_approvers VALUES(?,?)", (tenant, user))
         audit(db, tenant, "member.joined", member_id=user)
         return {"id": user, "username": invite["username"], "role": "approver"}
 
