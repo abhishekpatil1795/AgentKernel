@@ -112,3 +112,8 @@ CREATE TABLE IF NOT EXISTS invitations (
 CREATE TABLE IF NOT EXISTS audit_heads (
  tenant_id TEXT PRIMARY KEY REFERENCES tenants(id), signature TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS oidc_identities (
+ issuer TEXT NOT NULL, subject TEXT NOT NULL, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
+ PRIMARY KEY(issuer,subject), FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
+);

@@ -28,14 +28,6 @@ const policyDrafts = new Map();
 
 function readSession() {
   try {
-    const marker = "#agentkernel_session=";
-    if (location.hash.startsWith(marker)) {
-      const hex = location.hash.slice(marker.length);
-      const bytes = new Uint8Array(hex.match(/.{1,2}/g).map(pair => parseInt(pair,16)));
-      const handoff = JSON.parse(new TextDecoder().decode(bytes));
-      history.replaceState(null,"",location.pathname+location.search);
-      if (handoff && typeof handoff.token === "string") sessionStorage.setItem("agentkernel-session",JSON.stringify(handoff));
-    }
     const saved = JSON.parse(sessionStorage.getItem("agentkernel-session") || "null");
     return saved && typeof saved.token === "string" ? saved : null;
   } catch { return null; }
@@ -180,9 +172,9 @@ function signOut() {
 async function logout() {
   const token = session?.token;
   signOut();
-  if (!token) return;
+
   try {
-    await api("/auth/logout", { method:"POST", body:{}, auth:false, headers:{Authorization:"Bearer " + token} });
+    await api("/auth/logout", { method:"POST", body:{}, auth:false, headers:token ? {Authorization:"Bearer " + token} : {} });
   } catch (error) {
     if (error.status !== 401) toast("Signed out locally, but server revocation failed. Your old token may remain valid until expiry.", true);
   }
@@ -815,4 +807,9 @@ setAuthMode("login");
 if (!EFFECTPLANE_ENABLED) $("[data-page='effects']").hidden = true;
 if (!REFUNDS_ENABLED) $("[data-page='refunds']").hidden = true;
 if (session) showApp();
+else if (typeof window !== "undefined" && window.location) {
+  api("/auth/session", {auth:false}).then(identity => {
+    if (!session) { session=identity; showApp(); }
+  }).catch(error => { if (error.status !== 401) toast(error.message,true); });
+}
 setInterval(() => refresh({ background:true }), 10000);

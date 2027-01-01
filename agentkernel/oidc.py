@@ -32,3 +32,7 @@ def exchange(code: str, verifier: str, nonce: str, issuer: str, client_id: str, 
     claims=jwt.decode(token,key,algorithms=['RS256'],audience=client_id,issuer=issuer,options={'require':['exp','iat','iss','aud','sub','nonce']})
     if not secrets.compare_digest(claims['nonce'],nonce): raise ValueError('OIDC nonce mismatch')
     return claims
+
+
+def browser_matches(state: str, cookie: str | None) -> bool:
+    return bool(cookie and secrets.compare_digest(state.encode(), cookie.encode()))

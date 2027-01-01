@@ -29,9 +29,11 @@ async function main() {
       await page.locator("input[type=submit],button[type=submit]").first().click();
     }
     await page.waitForURL(base+"/",{timeout:20000});
-    const session=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("agentkernel-session")||"null"));
-    if(!session.token||!session.user_id||!session.tenant_id) throw new Error("OIDC callback did not issue a complete session");
-    const response=await page.request.get(base+"/api/v1/agents",{headers:{Authorization:"Bearer "+session.token}});
+    await page.locator("#app-screen").waitFor({state:"visible"});
+    const identity=await page.request.get(base+"/api/v1/auth/session");
+    const session=await identity.json();
+    if(session.token || !session.user_id || !session.tenant_id) throw new Error("Invalid browser identity");
+    const response=await page.request.get(base+"/api/v1/agents");
     if(!response.ok()) throw new Error("OIDC session API check returned HTTP "+response.status());
     const replay=await page.request.get(callbackUrl);
     if(replay.status()!==401) throw new Error("OIDC callback state was not consumed after use");

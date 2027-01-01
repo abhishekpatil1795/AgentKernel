@@ -39,3 +39,8 @@ class HardeningTests(unittest.TestCase):
             self.assertEqual(client_address("127.0.0.1","192.0.2.1, 192.0.2.2"),"192.0.2.2")
             self.assertEqual(client_address("192.0.2.3","192.0.2.1"),"192.0.2.3")
 
+    def test_browser_binding(self):
+        self.assertFalse(oidc.browser_matches("a", None))
+        self.assertFalse(oidc.browser_matches("a", "b"))
+        self.assertTrue(oidc.browser_matches("a", "a"))
+

@@ -133,6 +133,10 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         return JSONResponse({"type":"about:blank","title":"Request validation failed","status":422,"request_id":request.state.request_id,"errors":errors},status_code=422,media_type="application/problem+json")
 
     def principal(request:Request,authorization:str|None=Header(default=None))->Principal:
+        if not authorization and request.cookies.get("ak_session"):
+            if request.method in WRITE_METHODS and not request.headers.get("origin"):
+                raise DomainError(403,"Cookie writes require a same-origin browser")
+            return resolve(s,request.cookies["ak_session"])
         if not authorization or not authorization.startswith("Bearer "):
             raise DomainError(401,"Bearer token required")
         token=authorization[7:]
@@ -266,10 +270,16 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         with s.tx() as db:
             db.execute("DELETE FROM oidc_login_states WHERE expires_at<=?",(time.time(),))
             db.execute("INSERT INTO oidc_login_states(state,nonce,verifier,issuer,metadata,expires_at) VALUES(?,?,?,?,?,?)",(state,nonce,verifier,issuer,json.dumps(metadata),time.time()+300))
-        return RedirectResponse(url,status_code=302)
+        response = RedirectResponse(url,status_code=302)
+        response.set_cookie("ak_state",state,httponly=True,samesite="lax",max_age=300,
+                            secure=redirect_uri.startswith("https://"),path="/api/v1/auth/oidc")
+        return response
 
     @app.get(prefix+"/auth/oidc/callback")
-    def oidc_callback(code:str,state:str):
+    def oidc_callback(request:Request,code:str,state:str):
+        from .oidc import browser_matches
+        if not browser_matches(state,request.cookies.get("ak_state")):
+            raise DomainError(401,"OIDC browser mismatch")
         with s.tx() as db:
             record=db.execute("DELETE FROM oidc_login_states WHERE state=? AND expires_at>? RETURNING nonce,verifier,issuer,metadata",(state,time.time())).fetchone()
         if not record: raise DomainError(401,"OIDC state invalid or expired")
@@ -279,24 +289,37 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             from .oidc import exchange
             claims=exchange(code,verifier,nonce,issuer,os.environ["OIDC_CLIENT_ID"],os.environ["OIDC_CLIENT_SECRET"],os.environ["OIDC_REDIRECT_URI"],metadata)
             tenant_name=os.environ["OIDC_TENANT_NAME"].casefold()
-            username=claims.get("preferred_username")
-            if not isinstance(username,str) or not username: raise ValueError("OIDC username claim missing")
             with s.read() as db:
-                user=db.execute("SELECT u.* FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE t.name=? AND u.username=?",(tenant_name,username.casefold())).fetchone()
+                user=db.execute("""SELECT u.* FROM users u JOIN tenants t ON t.id=u.tenant_id
+                    JOIN oidc_identities i ON i.tenant_id=u.tenant_id AND i.user_id=u.id
+                    WHERE t.name=? AND i.issuer=? AND i.subject=?""",
+                    (tenant_name,issuer,claims["sub"])).fetchone()
             if not user: raise DomainError(403,"OIDC identity is not provisioned for this tenant")
             tenant_id=user["tenant_id"]
             with s.tx() as db:
                 audit(db,tenant_id,"auth.oidc.login",actor=user["id"],issuer=issuer)
                 result=session(db,Principal(tenant_id,user["id"],user["role"]))
-            return RedirectResponse("/#agentkernel_session="+json.dumps(result,separators=(",",":"),ensure_ascii=True).encode().hex(),status_code=303)
+            response=RedirectResponse("/",status_code=303)
+            response.delete_cookie("ak_state",path="/api/v1/auth/oidc")
+            response.set_cookie("ak_session",result["token"],httponly=True,samesite="strict",
+                                secure=os.environ["OIDC_REDIRECT_URI"].startswith("https://"),max_age=43200)
+            return response
         except DomainError: raise
         except Exception as exc:
             logging.getLogger("agentkernel.oidc").warning("OIDC callback failed (%s): %s",type(exc).__name__,str(exc)[:240])
             raise DomainError(401,"OIDC login failed") from exc
 
     @app.post(prefix+"/auth/logout")
-    def logout_route(authorization:str=Header(),p:Principal=P):
-        return logout(s,authorization[7:],p)
+    def logout_route(request:Request,authorization:str|None=Header(default=None),p:Principal=P):
+        token = authorization[7:] if authorization else request.cookies["ak_session"]
+        response=JSONResponse(logout(s,token,p))
+        if not authorization:
+            response.delete_cookie("ak_session")
+        return response
+
+    @app.get(prefix+"/auth/session")
+    def browser_session(p:Principal=P):
+        return {"tenant_id":p.tenant_id,"user_id":p.user_id,"role":p.role}
 
     @app.post(prefix+"/members",status_code=201)
     def member_route(data:Member,p:Principal=P): return invite(s,p,data.username)
