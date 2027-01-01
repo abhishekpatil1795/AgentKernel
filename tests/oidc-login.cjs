@@ -10,7 +10,12 @@ async function main() {
   try {
     const context = await browser.newContext();
     const page = await context.newPage();
-    await page.goto(base+"/api/v1/auth/oidc/start",{waitUntil:"domcontentloaded"});
+    let started=false;
+    for(let attempt=0;attempt<30;attempt++) {
+      try { await page.goto(base+"/api/v1/auth/oidc/start",{waitUntil:"domcontentloaded",timeout:2000}); started=true; break; }
+      catch { await page.waitForTimeout(500); }
+    }
+    if(!started) throw new Error("AgentKernel API did not become reachable");
     if(!page.url().includes("/realms/agentkernel/")) throw new Error("OIDC start did not redirect to the local realm");
     await page.locator("#username").fill(username);
     await page.locator("#password").fill(password);
@@ -21,8 +26,8 @@ async function main() {
       if(await page.locator("#email").count()) await page.locator("#email").fill("oidc-approver@localhost.invalid");
       await page.locator("input[type=submit],button[type=submit]").first().click();
     }
-    await page.waitForURL("**/api/v1/auth/oidc/callback**",{timeout:20000});
-    const session=JSON.parse(await page.locator("body").innerText());
+    await page.waitForURL(base+"/",{timeout:20000});
+    const session=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("agentkernel-session")||"null"));
     if(!session.token||!session.user_id||!session.tenant_id) throw new Error("OIDC callback did not issue a complete session");
     const response=await page.request.get(base+"/api/v1/agents",{headers:{Authorization:"Bearer "+session.token}});
     if(!response.ok()) throw new Error("OIDC session API check returned HTTP "+response.status());

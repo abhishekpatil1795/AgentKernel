@@ -239,7 +239,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             with s.tx() as db:
                 audit(db,tenant_id,"auth.oidc.login",actor=user["id"],issuer=issuer)
                 result=session(db,Principal(tenant_id,user["id"],user["role"]))
-            return result
+            return RedirectResponse("/#agentkernel_session="+json.dumps(result,separators=(",",":"),ensure_ascii=True).encode().hex(),status_code=303)
         except DomainError: raise
         except Exception as exc:
             logging.getLogger("agentkernel.oidc").warning("OIDC callback failed (%s): %s",type(exc).__name__,str(exc)[:240])

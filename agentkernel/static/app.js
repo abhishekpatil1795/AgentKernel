@@ -28,6 +28,14 @@ const policyDrafts = new Map();
 
 function readSession() {
   try {
+    const marker = "#agentkernel_session=";
+    if (location.hash.startsWith(marker)) {
+      const hex = location.hash.slice(marker.length);
+      const bytes = new Uint8Array(hex.match(/.{1,2}/g).map(pair => parseInt(pair,16)));
+      const handoff = JSON.parse(new TextDecoder().decode(bytes));
+      history.replaceState(null,"",location.pathname+location.search);
+      if (handoff && typeof handoff.token === "string") sessionStorage.setItem("agentkernel-session",JSON.stringify(handoff));
+    }
     const saved = JSON.parse(sessionStorage.getItem("agentkernel-session") || "null");
     return saved && typeof saved.token === "string" ? saved : null;
   } catch { return null; }
