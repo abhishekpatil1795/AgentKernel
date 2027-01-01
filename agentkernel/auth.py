@@ -127,10 +127,13 @@ def resolve(store: Store | PostgresStore, token: str) -> Principal:
             (hashlib.sha256(token.encode()).hexdigest(), time.time()),
         ).fetchone()
         if user:
-            if user["role"] == "approver" and not db.execute(
-                "SELECT 1 FROM enrolled_approvers WHERE tenant_id=? AND user_id=?",
-                (user["tenant_id"], user["id"]),
-            ).fetchone():
+            if (
+                user["role"] == "approver"
+                and not db.execute(
+                    "SELECT 1 FROM enrolled_approvers WHERE tenant_id=? AND user_id=?",
+                    (user["tenant_id"], user["id"]),
+                ).fetchone()
+            ):
                 raise DomainError(403, "Independent approver enrollment required")
             return Principal(user["tenant_id"], user["id"], user["role"])
         key = db.execute(
