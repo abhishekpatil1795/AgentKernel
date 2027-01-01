@@ -159,6 +159,8 @@ function showApp() {
   $("#user-avatar").title = session.username || "Signed in";
   snapshot = {};
   navigate(owner() ? "overview" : "approvals");
+  const requestedPage = new URLSearchParams(location.search).get("screen");
+  if (requestedPage && PAGES[requestedPage]) navigate(requestedPage);
 }
 function signOut() {
   $("#skip-link").setAttribute("href", "#auth-form");
