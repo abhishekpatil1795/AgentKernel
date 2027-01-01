@@ -15,3 +15,11 @@ class HardeningTests(unittest.TestCase):
         self.assertEqual(set(contracts.Member.model_fields), {"username"})
         self.assertEqual(set(contracts.AcceptInvitation.model_fields), {"invitation", "password"})
 
+    def test_worker_database_recovery(self):
+        import sqlite3
+        with patch.object(worker,"claim", side_effect=[sqlite3.OperationalError("busy"), None]) as claim:
+            with patch.object(worker.time,"sleep",side_effect=[None,KeyboardInterrupt]):
+                with self.assertRaises(KeyboardInterrupt):
+                    worker.work(Mock(),"worker",60,0.1)
+            self.assertEqual(claim.call_count,2)
+

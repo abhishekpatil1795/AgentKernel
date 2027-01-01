@@ -5,6 +5,8 @@ import json
 import logging
 import os
 import signal
+import sqlite3
+import psycopg
 import time
 from .kernel import claim,execute,finish
 from .store import Store,id_
@@ -17,18 +19,24 @@ def work(store:Store,worker_id:str,lease:float,poll:float,delay:float=0,once:boo
     signal.signal(signal.SIGTERM,stop)
     signal.signal(signal.SIGINT,stop)
     while not stopped:
-        if refund_service is not None:
-            refund_service.run_pending(reconcile=False)
-        c=claim(store,worker_id,lease)
-        if c:
-            print(json.dumps({"event":"claimed","worker":worker_id,"run_id":c.run_id,"step":c.key,"fence":c.fence}),flush=True)
-            if delay: time.sleep(delay)
-            if effect_runtime is not None and effect_runtime.dispatch_claim(c): pass
-            else:
-                try: result=execute(c)
-                except (ValueError,RuntimeError): finish(store,c,None,"Execution failed")
-                else: finish(store,c,result)
-        elif not once: time.sleep(poll)
+        try:
+            if refund_service is not None:
+                refund_service.run_pending(reconcile=False)
+            c=claim(store,worker_id,lease)
+            if c:
+                print(json.dumps({"event":"claimed","worker":worker_id,"run_id":c.run_id,"step":c.key,"fence":c.fence}),flush=True)
+                if delay: time.sleep(delay)
+                if effect_runtime is not None and effect_runtime.dispatch_claim(c): pass
+                else:
+                    try: result=execute(c)
+                    except (ValueError,RuntimeError): finish(store,c,None,"Execution failed")
+                    else: finish(store,c,result)
+            elif not once: time.sleep(poll)
+        except (psycopg.OperationalError, psycopg.InterfaceError, sqlite3.OperationalError):
+            logging.getLogger(__name__).warning("Database unavailable, retrying worker poll")
+            if once:
+                raise
+            time.sleep(max(1, poll))
         if once:break
 
 def main():
