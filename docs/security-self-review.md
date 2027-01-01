@@ -53,6 +53,11 @@ outside review, penetration test, certification, or production security claim.
 ```text
 python -m unittest tests.test_refunds_postgres.RefundPostgresTests.test_api_key_limit_is_shared_by_api_instances tests.test_refunds_postgres.RefundPostgresTests.test_authentication_rate_limit_is_shared_by_api_instances tests.test_refunds_postgres.RefundPostgresTests.test_stripe_webhook_signature_and_duplicate_delivery
 Ran 3 tests ... OK
+python -m unittest discover -s tests
+Ran 107 tests in 100.287s
+OK
+npm.cmd audit --audit-level=moderate
+found 0 vulnerabilities
 ```
 
 The Stripe CLI verification used a test-mode key only. `stripe trigger
@@ -64,3 +69,7 @@ when repeating the test.
 Release recommendation: continue local/pilot preparation only. Production
 customer onboarding still requires the listed operational controls, legal
 review, and an outside security review.
+
+The npm advisory scan covers only the locked JavaScript dependency tree. A
+Python advisory scanner was not installed, so Python package advisories were
+not assessed by an automated tool in this run.
