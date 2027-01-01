@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Product limits | AgentKernel</title>
+  <meta name="description" content="What AgentKernel currently does, what it does not do, and what must be verified before production use.">
+  <link rel="stylesheet" href="./styles.css">
+  <style>
+    .limits { width:min(100% - 32px, 880px); margin:0 auto; padding:clamp(28px,7vw,80px) 0; }
+    .limits-nav { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:clamp(44px,8vw,88px); }
+    .limits h1 { font-size:clamp(2.25rem,6vw,4rem); line-height:1.05; max-width:14ch; margin:0 0 20px; }
+    .limits .lede { color:var(--muted); font-size:1.125rem; max-width:62ch; margin-bottom:40px; }
+    .limits-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+    .limits-card { padding:22px; border:1px solid var(--border); border-radius:var(--radius); background:var(--panel); }
+    .limits-card h2 { font-size:1.125rem; margin:0 0 12px; }
+    .limits-card p,.limits-card li { color:var(--muted); font-size:.9375rem; }
+    .limits-card ul { padding-left:20px; margin:0; }
+    .limits-card li+li { margin-top:8px; }
+    .limits-callout { margin-top:20px; padding:20px 22px; border:1px solid var(--border); background:var(--accent-dark); border-radius:var(--radius); }
+    .limits-callout p { margin:0; }
+    .limits-foot { color:var(--muted); font-size:.875rem; margin-top:36px; }
+    @media(max-width:640px) { .limits-grid { grid-template-columns:1fr; } .limits-nav { align-items:flex-start; flex-direction:column; } }
+  </style>
+</head>
+<body>
+  <main class="limits">
+    <nav class="limits-nav" aria-label="Page navigation">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Agent<span class="brand-accent">Kernel</span><small>Product limits</small></span></div>
+      <div class="page-actions"><button class="icon-button" id="theme-toggle" type="button" aria-pressed="false">Use dark theme</button><a class="secondary" href="./index.html">Open browser sandbox</a></div>
+    </nav>
+    <p class="status status-pending">Reference implementation · not a refund service</p>
+    <h1>Know what is real before you connect a business.</h1>
+    <p class="lede">AgentKernel demonstrates governed workflow execution and durable tracking patterns. The current product does not process customer refunds or make autonomous decisions with a language model.</p>
+    <section class="limits-grid" aria-label="Current capabilities and limits">
+      <article class="limits-card">
+        <h2>Available today</h2>
+        <ul>
+          <li>Local synthetic workflows with tenant-scoped accounts and role-separated approvals.</li>
+          <li>Policy gates, budget accounting, execution history and passive replay.</li>
+          <li>EffectPlane intent, idempotency, fencing and reconciliation primitives.</li>
+          <li>A browser-only sandbox with fictional records and no backend effects.</li>
+        </ul>
+      </article>
+      <article class="limits-card">
+        <h2>Not implemented</h2>
+        <ul>
+          <li>Refund intake, refund-specific business rules or a Stripe adapter.</li>
+          <li>Real model-provider APIs, token billing or model fallback.</li>
+          <li>Production SSO, scoped customer API keys or service rate limiting.</li>
+          <li>Separate production worker and reconciler services, alerting or backup automation.</li>
+        </ul>
+      </article>
+      <article class="limits-card">
+        <h2>What the guarantees mean</h2>
+        <p>EffectPlane records intent before dispatch and preserves uncertain outcomes for lookup or escalation. Duplicate prevention depends on the provider honoring its idempotency contract and retaining keys for the configured period. It is not a universal exactly-once guarantee.</p>
+      </article>
+      <article class="limits-card">
+        <h2>Before production</h2>
+        <ul>
+          <li>Complete and independently review the refund policy and provider integration.</li>
+          <li>Validate PostgreSQL migrations, crash recovery and concurrent dispatch on the target setup.</li>
+          <li>Run an outside security review and establish privacy, retention and incident procedures.</li>
+          <li>Use Stripe test mode first; do not connect live money movement until release gates pass.</li>
+        </ul>
+      </article>
+    </section>
+    <aside class="limits-callout"><p><strong>Use fictional data in the public sandbox.</strong> It stores demo state in browser storage and has no authentication service, real model calls, Stripe connection or financial effect.</p></aside>
+    <p class="limits-foot">Current boundaries are documented in the <a href="https://github.com/abhishekpatil1795/AgentKernel/blob/main/README.md">README</a>, <a href="https://github.com/abhishekpatil1795/AgentKernel/blob/main/docs/architecture.md">architecture</a> and <a href="https://github.com/abhishekpatil1795/AgentKernel/blob/main/docs/effectplane-runtime.md">EffectPlane runtime guide</a>.</p>
+  </main>
+  <script>
+    const toggle = document.querySelector("#theme-toggle");
+    toggle.addEventListener("click", () => {
+      const dark = document.documentElement.dataset.theme !== "dark";
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      toggle.setAttribute("aria-pressed", String(dark));
+      toggle.textContent = dark ? "Use light theme" : "Use dark theme";
+    });
+  </script>
+</body>
+</html>
