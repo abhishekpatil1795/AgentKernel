@@ -17,17 +17,18 @@ from uuid import UUID, uuid5
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..clock import Clock, FakeClock, SystemClock
+from ..clock import Clock, SystemClock
 
-
-FAULT_NAMES = frozenset({
-    "lost_response_after_commit",
-    "dropped_request_before_commit",
-    "delayed_webhook_racing_compensation",
-    "expired_idempotency_ttl",
-    "concurrent_human_edit",
-    "zombie_worker_lease_takeover",
-})
+FAULT_NAMES = frozenset(
+    {
+        "lost_response_after_commit",
+        "dropped_request_before_commit",
+        "delayed_webhook_racing_compensation",
+        "expired_idempotency_ttl",
+        "concurrent_human_edit",
+        "zombie_worker_lease_takeover",
+    }
+)
 _NAMESPACE = UUID("4354b7e4-899c-4d7f-9fc9-74cb4b36bd4f")
 
 
@@ -106,11 +107,11 @@ def create_chaos_app(
     app.state.idempotency_ttl_seconds = idempotency_ttl_seconds
     app.state.webhook_secret = webhook_secret
     app.state.notification_lookup_enabled = notification_lookup_enabled
-    app.state.payments: dict[tuple[str, str], dict[str, Any]] = {}
-    app.state.payment_keys: dict[tuple[str, str], tuple[datetime, dict[str, Any]]] = {}
-    app.state.ledger: dict[tuple[str, str], dict[str, Any]] = {}
-    app.state.notifications: dict[tuple[str, str], dict[str, Any]] = {}
-    app.state.webhooks: dict[str, dict[str, Any]] = {}
+    app.state.payments = {}
+    app.state.payment_keys = {}
+    app.state.ledger = {}
+    app.state.notifications = {}
+    app.state.webhooks = {}
 
     def now() -> datetime:
         return app.state.clock.now().astimezone(timezone.utc)
@@ -127,7 +128,11 @@ def create_chaos_app(
             raise HTTPException(504, "simulated response loss after commit")
 
     def payment_event(tenant_id: str, payment: dict[str, Any]) -> tuple[str, dict[str, Any], str]:
-        body = {"tenant_id": tenant_id, "event": "payment.confirmed", "payment": payment}
+        body = {
+            "tenant_id": tenant_id,
+            "event": "payment.confirmed",
+            "payment": payment,
+        }
         encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
         signature = hmac.new(app.state.webhook_secret, encoded, hashlib.sha256).hexdigest()
         webhook_id = hashlib.sha256(encoded).hexdigest()[:32]
@@ -167,8 +172,18 @@ def create_chaos_app(
             if cached and now() < cached[0]:
                 return {**cached[1], "idempotent_replay": True}
         before_commit()
-        payment_id = uuid5(_NAMESPACE, f"payment:{tenant_id}:{body.client_ref}:{app.state.faults.rng.getrandbits(64)}").hex
-        payment = {"id": payment_id, "client_ref": body.client_ref, "amount": body.amount, "currency": body.currency.upper(), "status": "CONFIRMED", "etag": '"1"'}
+        payment_id = uuid5(
+            _NAMESPACE,
+            f"payment:{tenant_id}:{body.client_ref}:{app.state.faults.rng.getrandbits(64)}",
+        ).hex
+        payment = {
+            "id": payment_id,
+            "client_ref": body.client_ref,
+            "amount": body.amount,
+            "currency": body.currency.upper(),
+            "status": "CONFIRMED",
+            "etag": '"1"',
+        }
         app.state.payments[(tenant_id, payment_id)] = payment
         if idempotency_key:
             expires_at = now() + timedelta(seconds=app.state.idempotency_ttl_seconds)
@@ -201,7 +216,11 @@ def create_chaos_app(
         if payment["status"] != "CONFIRMED":
             raise HTTPException(409, "payment is no longer confirmable")
         before_commit()
-        changed = {**payment, "status": "VOIDED" if action == "void" else "REFUNDED", "etag": f'"{int(payment["etag"].strip(chr(34))) + 1}"'}
+        changed = {
+            **payment,
+            "status": "VOIDED" if action == "void" else "REFUNDED",
+            "etag": f'"{int(payment["etag"].strip(chr(34))) + 1}"',
+        }
         app.state.payments[(tenant_id, payment_id)] = changed
         after_commit()
         return changed
@@ -215,12 +234,20 @@ def create_chaos_app(
         return payment_action(payment_id, "refund", tenant_id)
 
     @app.post("/payments/{payment_id}/human-edit")
-    def human_edit_payment(payment_id: str, body: PaymentBody, tenant_id: str = Header(alias="X-Tenant-ID")):
+    def human_edit_payment(
+        payment_id: str, body: PaymentBody, tenant_id: str = Header(alias="X-Tenant-ID")
+    ):
         payment = app.state.payments.get((tenant_id, payment_id))
         if not payment:
             raise HTTPException(404, "payment not found")
         version = int(payment["etag"].strip('"')) + 1
-        changed = {**payment, "client_ref": body.client_ref, "amount": body.amount, "currency": body.currency.upper(), "etag": f'"{version}"'}
+        changed = {
+            **payment,
+            "client_ref": body.client_ref,
+            "amount": body.amount,
+            "currency": body.currency.upper(),
+            "etag": f'"{version}"',
+        }
         app.state.payments[(tenant_id, payment_id)] = changed
         return changed
 
@@ -228,7 +255,13 @@ def create_chaos_app(
     def pending_webhooks(tenant_id: str = Header(alias="X-Tenant-ID")):
         current = now()
         return [
-            {"webhook_id": key, "body": item["body"], "signature": item["signature"], "ready": item["deliver_at"] <= current, "delivered": item["delivered"]}
+            {
+                "webhook_id": key,
+                "body": item["body"],
+                "signature": item["signature"],
+                "ready": item["deliver_at"] <= current,
+                "delivered": item["delivered"],
+            }
             for key, item in app.state.webhooks.items()
             if item["tenant_id"] == tenant_id and not item["delivered"]
         ]
@@ -239,17 +272,35 @@ def create_chaos_app(
         if not item or item["tenant_id"] != tenant_id:
             raise HTTPException(404, "webhook not found")
         if item["delivered"]:
-            return {"delivered": True, "duplicate": True, "body": item["body"], "signature": item["signature"]}
+            return {
+                "delivered": True,
+                "duplicate": True,
+                "body": item["body"],
+                "signature": item["signature"],
+            }
         if now() < item["deliver_at"]:
             raise HTTPException(409, "webhook delivery is delayed")
         item["delivered"] = True
-        return {"delivered": True, "duplicate": False, "body": item["body"], "signature": item["signature"]}
+        return {
+            "delivered": True,
+            "duplicate": False,
+            "body": item["body"],
+            "signature": item["signature"],
+        }
 
     @app.post("/ledger/entries", status_code=201)
     def create_entry(body: LedgerBody, tenant_id: str = Header(alias="X-Tenant-ID")):
         before_commit()
-        entry_id = uuid5(_NAMESPACE, f"ledger:{tenant_id}:{app.state.faults.rng.getrandbits(64)}").hex
-        entry = {"id": entry_id, **body.model_dump(), "version": 1, "etag": '"1"', "status": "POSTED"}
+        entry_id = uuid5(
+            _NAMESPACE, f"ledger:{tenant_id}:{app.state.faults.rng.getrandbits(64)}"
+        ).hex
+        entry = {
+            "id": entry_id,
+            **body.model_dump(),
+            "version": 1,
+            "etag": '"1"',
+            "status": "POSTED",
+        }
         app.state.ledger[(tenant_id, entry_id)] = entry
         after_commit()
         return entry
@@ -279,12 +330,22 @@ def create_chaos_app(
             raise HTTPException(404, "ledger entry not found")
         if fault("concurrent_human_edit"):
             version = entry["version"] + 1
-            entry = {**entry, "memo": "external human edit", "version": version, "etag": f'"{version}"'}
+            entry = {
+                **entry,
+                "memo": "external human edit",
+                "version": version,
+                "etag": f'"{version}"',
+            }
             app.state.ledger[(tenant_id, entry_id)] = entry
         require_etag(entry, if_match)
         before_commit()
         version = entry["version"] + 1
-        changed = {**entry, **body.model_dump(), "version": version, "etag": f'"{version}"'}
+        changed = {
+            **entry,
+            **body.model_dump(),
+            "version": version,
+            "etag": f'"{version}"',
+        }
         app.state.ledger[(tenant_id, entry_id)] = changed
         after_commit()
         return changed
@@ -303,9 +364,23 @@ def create_chaos_app(
             raise HTTPException(409, "ledger entry is not reversible")
         before_commit()
         reverse_id = uuid5(_NAMESPACE, f"reverse:{tenant_id}:{entry_id}").hex
-        reversed_entry = {"id": reverse_id, "reference": f"reversal:{entry['reference']}", "amount": -entry["amount"], "memo": f"Reversal of {entry_id}", "version": 1, "etag": '"1"', "status": "POSTED", "reverses": entry_id}
+        reversed_entry = {
+            "id": reverse_id,
+            "reference": f"reversal:{entry['reference']}",
+            "amount": -entry["amount"],
+            "memo": f"Reversal of {entry_id}",
+            "version": 1,
+            "etag": '"1"',
+            "status": "POSTED",
+            "reverses": entry_id,
+        }
         app.state.ledger[(tenant_id, reverse_id)] = reversed_entry
-        app.state.ledger[(tenant_id, entry_id)] = {**entry, "status": "REVERSED", "version": entry["version"] + 1, "etag": f'"{entry["version"] + 1}"'}
+        app.state.ledger[(tenant_id, entry_id)] = {
+            **entry,
+            "status": "REVERSED",
+            "version": entry["version"] + 1,
+            "etag": f'"{entry["version"] + 1}"',
+        }
         after_commit()
         return reversed_entry
 
@@ -315,15 +390,27 @@ def create_chaos_app(
         if not entry:
             raise HTTPException(404, "ledger entry not found")
         version = entry["version"] + 1
-        changed = {**entry, **body.model_dump(), "version": version, "etag": f'"{version}"'}
+        changed = {
+            **entry,
+            **body.model_dump(),
+            "version": version,
+            "etag": f'"{version}"',
+        }
         app.state.ledger[(tenant_id, entry_id)] = changed
         return changed
 
     @app.post("/notify/send", status_code=202)
     def send_notification(body: NotifyBody, tenant_id: str = Header(alias="X-Tenant-ID")):
         before_commit()
-        notification_id = uuid5(_NAMESPACE, f"notify:{tenant_id}:{app.state.faults.rng.getrandbits(64)}").hex
-        notification = {"id": notification_id, **body.model_dump(), "status": "SENT", "accepted_at": now().isoformat()}
+        notification_id = uuid5(
+            _NAMESPACE, f"notify:{tenant_id}:{app.state.faults.rng.getrandbits(64)}"
+        ).hex
+        notification = {
+            "id": notification_id,
+            **body.model_dump(),
+            "status": "SENT",
+            "accepted_at": now().isoformat(),
+        }
         app.state.notifications[(tenant_id, notification_id)] = notification
         after_commit()
         return notification

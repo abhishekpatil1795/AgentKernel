@@ -16,7 +16,9 @@ class DraftContract:
     warnings: tuple[str, ...] = ()
 
 
-def draft_openapi_contracts(document: Mapping[str, Any], *, contract_prefix: str = "openapi", version: int = 1) -> tuple[DraftContract, ...]:
+def draft_openapi_contracts(
+    document: Mapping[str, Any], *, contract_prefix: str = "openapi", version: int = 1
+) -> tuple[DraftContract, ...]:
     """Draft contracts only from explicit vendor extensions in an OpenAPI document.
 
     Each operation must declare `x-effectplane-class`; optional extensions are
@@ -30,7 +32,13 @@ def draft_openapi_contracts(document: Mapping[str, Any], *, contract_prefix: str
         if not isinstance(path_item, Mapping):
             continue
         for method, operation in sorted(path_item.items()):
-            if method.lower() not in {"get", "post", "put", "patch", "delete"} or not isinstance(operation, Mapping):
+            if method.lower() not in {
+                "get",
+                "post",
+                "put",
+                "patch",
+                "delete",
+            } or not isinstance(operation, Mapping):
                 continue
             effect = operation.get("x-effectplane-class")
             if effect is None:
@@ -55,6 +63,16 @@ def draft_openapi_contracts(document: Mapping[str, Any], *, contract_prefix: str
                 compensation_lookup_handler=operation.get("x-effectplane-compensation-lookup"),
                 precondition_mode=operation.get("x-effectplane-precondition", "none"),
             )
-            warnings = () if effect_class == EffectClass.READ or contract.lookup_handler else ("No authoritative lookup handler is declared",)
-            drafts.append(DraftContract(contract=contract, source_operation_id=operation_id, warnings=warnings))
+            warnings = (
+                ()
+                if effect_class == EffectClass.READ or contract.lookup_handler
+                else ("No authoritative lookup handler is declared",)
+            )
+            drafts.append(
+                DraftContract(
+                    contract=contract,
+                    source_operation_id=operation_id,
+                    warnings=warnings,
+                )
+            )
     return tuple(drafts)

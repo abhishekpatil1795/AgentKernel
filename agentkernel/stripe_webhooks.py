@@ -1,4 +1,5 @@
 """Stripe webhook signature verification and durable event deduplication."""
+
 from __future__ import annotations
 
 import hashlib
@@ -11,7 +12,14 @@ class InvalidStripeSignature(ValueError):
     pass
 
 
-def verify_event(payload: bytes, signature_header: str | None, secret: str, *, now: int | None = None, tolerance: int = 300) -> dict:
+def verify_event(
+    payload: bytes,
+    signature_header: str | None,
+    secret: str,
+    *,
+    now: int | None = None,
+    tolerance: int = 300,
+) -> dict:
     if not signature_header or not secret or len(payload) > 1_000_000:
         raise InvalidStripeSignature("Invalid Stripe webhook signature")
     values: dict[str, list[str]] = {}
@@ -34,6 +42,11 @@ def verify_event(payload: bytes, signature_header: str | None, secret: str, *, n
         event = json.loads(payload)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise InvalidStripeSignature("Invalid Stripe event body") from exc
-    if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"].startswith("evt_") or not isinstance(event.get("type"), str):
+    if (
+        not isinstance(event, dict)
+        or not isinstance(event.get("id"), str)
+        or not event["id"].startswith("evt_")
+        or not isinstance(event.get("type"), str)
+    ):
         raise InvalidStripeSignature("Invalid Stripe event body")
     return event

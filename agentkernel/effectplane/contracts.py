@@ -105,7 +105,9 @@ class ContractRegistry:
         return len(self._contracts)
 
     @classmethod
-    def load(cls, source: str | Path | Mapping[str, Any] | list[Mapping[str, Any]]) -> "ContractRegistry":
+    def load(
+        cls, source: str | Path | Mapping[str, Any] | list[Mapping[str, Any]]
+    ) -> "ContractRegistry":
         if isinstance(source, (str, Path)):
             data = json.loads(Path(source).read_text(encoding="utf-8"))
         else:
@@ -130,14 +132,22 @@ def _canonical(value: Any) -> str:
     if value is False:
         return "false"
     if isinstance(value, str):
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value):
+        if re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value
+        ):
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            value = parsed.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            value = (
+                parsed.astimezone(timezone.utc)
+                .isoformat(timespec="microseconds")
+                .replace("+00:00", "Z")
+            )
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     if isinstance(value, datetime):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("Canonical timestamps must be timezone-aware")
-        stamp = value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        stamp = (
+            value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        )
         return json.dumps(stamp, ensure_ascii=False)
     if isinstance(value, date):
         return json.dumps(value.isoformat(), ensure_ascii=False)
@@ -158,10 +168,14 @@ def _canonical(value: Any) -> str:
     if isinstance(value, Mapping):
         if any(not isinstance(key, str) for key in value):
             raise TypeError("Canonical JSON object keys must be strings")
-        return "{" + ",".join(
-            json.dumps(key, ensure_ascii=False) + ":" + _canonical(value[key])
-            for key in sorted(value)
-        ) + "}"
+        return (
+            "{"
+            + ",".join(
+                json.dumps(key, ensure_ascii=False) + ":" + _canonical(value[key])
+                for key in sorted(value)
+            )
+            + "}"
+        )
     raise TypeError(f"Unsupported canonical JSON value: {type(value).__name__}")
 
 
@@ -184,7 +198,9 @@ def canonical_payload_sha256(
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
-def workflow_target_resource_id(canonical_args: Mapping[str, Any], run_id: str, node_id: str) -> str:
+def workflow_target_resource_id(
+    canonical_args: Mapping[str, Any], run_id: str, node_id: str
+) -> str:
     """Select a stable target identifier from validated tool arguments."""
     for key in ("target_resource_id", "resource_id", "reference", "id"):
         value = canonical_args.get(key)

@@ -27,7 +27,10 @@ class PlanValidationError(ValueError):
     pass
 
 
-def validate_plan(nodes: tuple[EffectNode, ...] | list[EffectNode], contracts: Mapping[str, EffectContract]) -> tuple[PlanWarning, ...]:
+def validate_plan(
+    nodes: tuple[EffectNode, ...] | list[EffectNode],
+    contracts: Mapping[str, EffectContract],
+) -> tuple[PlanWarning, ...]:
     by_id = {node.node_id: node for node in nodes}
     if len(by_id) != len(nodes):
         raise PlanValidationError("Duplicate node id")
@@ -39,12 +42,25 @@ def validate_plan(nodes: tuple[EffectNode, ...] | list[EffectNode], contracts: M
         if any(dep not in by_id for dep in node.depends_on):
             raise PlanValidationError(f"Unknown dependency for node {node.node_id}")
         contract = contracts[node.contract_id]
-        if contract.effect_class == EffectClass.REVERSIBLE_VIA_COMPENSATION and not contract.compensate_handler:
+        if (
+            contract.effect_class == EffectClass.REVERSIBLE_VIA_COMPENSATION
+            and not contract.compensate_handler
+        ):
             raise PlanValidationError(f"Reversible node {node.node_id} lacks compensate_handler")
-        if contract.effect_class == EffectClass.REVERSIBLE_VIA_COMPENSATION and not contract.compensation_lookup_handler:
-            raise PlanValidationError(f"Reversible node {node.node_id} lacks compensation_lookup_handler")
-        if contract.effect_class == EffectClass.REVERSIBLE_VIA_COMPENSATION and contract.precondition_mode == "none":
-            raise PlanValidationError(f"Reversible node {node.node_id} requires an ETag or version precondition")
+        if (
+            contract.effect_class == EffectClass.REVERSIBLE_VIA_COMPENSATION
+            and not contract.compensation_lookup_handler
+        ):
+            raise PlanValidationError(
+                f"Reversible node {node.node_id} lacks compensation_lookup_handler"
+            )
+        if (
+            contract.effect_class == EffectClass.REVERSIBLE_VIA_COMPENSATION
+            and contract.precondition_mode == "none"
+        ):
+            raise PlanValidationError(
+                f"Reversible node {node.node_id} requires an ETag or version precondition"
+            )
 
     pending = {node.node_id: set(node.depends_on) for node in nodes}
     while pending:
@@ -54,9 +70,14 @@ def validate_plan(nodes: tuple[EffectNode, ...] | list[EffectNode], contracts: M
         pending = {key: deps - ready for key, deps in pending.items() if key not in ready}
 
     return tuple(
-        PlanWarning(node.node_id, "lookup_missing", "Non-READ effects without lookup_handler may require escalation when indeterminate")
+        PlanWarning(
+            node.node_id,
+            "lookup_missing",
+            "Non-READ effects without lookup_handler may require escalation when indeterminate",
+        )
         for node in nodes
-        if contracts[node.contract_id].effect_class != EffectClass.READ and not contracts[node.contract_id].lookup_handler
+        if contracts[node.contract_id].effect_class != EffectClass.READ
+        and not contracts[node.contract_id].lookup_handler
     )
 
 
@@ -81,6 +102,9 @@ def barrier_allows_dispatch(
         sibling_contract = contracts[sibling.contract_id]
         if sibling_contract.effect_class == EffectClass.READ:
             continue
-        if outcomes.get(sibling.node_id) in {OutcomeState.INDETERMINATE, OutcomeState.PARTIAL_OR_CONFLICT}:
+        if outcomes.get(sibling.node_id) in {
+            OutcomeState.INDETERMINATE,
+            OutcomeState.PARTIAL_OR_CONFLICT,
+        }:
             return False
     return True
