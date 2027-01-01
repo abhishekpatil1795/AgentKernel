@@ -5,7 +5,7 @@ const API = "/api/v1";
 const EFFECTPLANE_ENABLED = document.querySelector("#app-screen")?.dataset.effectplaneEnabled === "true";
 const REFUNDS_ENABLED = document.querySelector("#app-screen")?.dataset.refundsEnabled === "true";
 const CAPABILITIES = ["model.generate", "document.inspect", "finance.record"];
-const PROVIDERS = ["openai", "anthropic", "mock-primary", "mock-backup"];
+const PROVIDERS = ["openai", "anthropic", "ollama", "mock-primary", "mock-backup"];
 const PAGES = {
   overview: "Overview", agents: "Agents", workflows: "Workflows", runs: "Executions",
   approvals: "Approvals", policies: "Policies", audit: "Audit log", effects: "Reconciliation", workers: "Workers", settings: "Settings",

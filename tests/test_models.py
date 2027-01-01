@@ -37,5 +37,23 @@ class ModelAdapterTests(unittest.TestCase):
             result,_=generate("question",["openai"],transport=httpx.MockTransport(lambda _: httpx.Response(200,json={"output":[],"usage":{"input_tokens":2,"output_tokens":3}})))
         self.assertEqual(result.cost_microusd,2)
 
+    def test_ollama_local_provider_tracks_tokens_at_zero_cost(self):
+        def handler(request):
+            self.assertEqual(request.url, httpx.URL("http://127.0.0.1:11434/api/generate"))
+            data=json.loads(request.content)
+            self.assertEqual(data["model"],"qwen3:4b-instruct")
+            self.assertFalse(data["stream"])
+            return httpx.Response(200,json={"model":"qwen3:4b-instruct","response":"proposal","prompt_eval_count":11,"eval_count":7})
+        with patch.dict(os.environ,{"OLLAMA_BASE_URL":"http://127.0.0.1:11434","OLLAMA_MODEL":"qwen3:4b-instruct"},clear=False):
+            result,attempted=generate("review",["ollama"],transport=httpx.MockTransport(handler))
+        self.assertEqual((result.provider,result.text,result.input_tokens,result.output_tokens,result.cost_microusd),("ollama","proposal",11,7,0))
+        self.assertEqual(attempted,["ollama"])
+
+    def test_ollama_timeout_or_failure_falls_back(self):
+        transport=httpx.MockTransport(lambda request: httpx.Response(503) if request.url.path=="/api/generate" else httpx.Response(500))
+        result,attempted=generate("review",["ollama","mock-backup"],transport=transport)
+        self.assertEqual(result.provider,"mock-backup")
+        self.assertEqual(attempted,["ollama","mock-backup"])
+
 
 if __name__ == "__main__": unittest.main()

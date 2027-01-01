@@ -20,6 +20,8 @@ services:
       AGENTKERNEL_EXTERNAL_WORKERS: "true"
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct}
       OIDC_ISSUER: http://localhost:8081/realms/agentkernel
       OIDC_DISCOVERY_URL: http://keycloak:8080/realms/agentkernel/.well-known/openid-configuration
       OIDC_BACKCHANNEL_ORIGIN: http://keycloak:8080/realms/agentkernel
@@ -40,6 +42,8 @@ services:
     command: ["python", "-m", "agentkernel.worker", "--poll", "1"]
     environment:
       DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
