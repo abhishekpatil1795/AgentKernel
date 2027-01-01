@@ -47,8 +47,8 @@ class EffectReconciler:
             return self.contracts(tenant_id, contract_id, version)
         return self.contracts.get(contract_id, version)
 
-    def reconcile_once(self, tenant_id: str, worker_id: str, lease_seconds: int = 30) -> ReconcileResult | None:
-        claim = self.ledger.claim_reconciliation(tenant_id, worker_id, lease_seconds)
+    def reconcile_once(self, tenant_id: str, worker_id: str, lease_seconds: int = 30, *, run_id: str | None = None, exclude_contract: str | None = None) -> ReconcileResult | None:
+        claim = self.ledger.claim_reconciliation(tenant_id, worker_id, lease_seconds, run_id=run_id, exclude_contract=exclude_contract)
         if claim is None:
             return None
         contract = self._contract(tenant_id, claim.contract_id, claim.contract_version)

@@ -29,7 +29,6 @@ class RefundPostgresTests(unittest.TestCase):
             db.execute("INSERT INTO users(tenant_id,id,username,password,role) VALUES('tenant-a','owner-a','owner','x','owner'),('tenant-a','approver-a','approver','x','approver')")
         self.provider=FakeStripeTestMode(); self.provider.add_payment("pi_test",50000)
         self.service=RefundService(self.dsn,self.provider,schema=self.schema,max_amount=50000,approval_amount=10000)
-        self.service.initialize()
         self.addCleanup(self.drop)
 
     def drop(self):
@@ -39,14 +38,14 @@ class RefundPostgresTests(unittest.TestCase):
 
     def test_success_approval_path_refunds_and_audits(self):
         req=self.request(20000); self.assertEqual(req["status"],"PENDING_APPROVAL")
-        done=self.service.approve_and_refund("tenant-a",str(req["request_id"]),"approver",approved=True)
+        done=self.service.approve_and_refund("tenant-a",str(req["request_id"]),"approver-a",approved=True)
         self.assertEqual(done["status"],"REFUNDED"); self.assertTrue(done["provider_refund_id"])
         timeline=PostgresEffectLedger(self.dsn,schema=self.schema,testing=True).list_intents("tenant-a")
         intent=next(item for item in timeline if item["run_id"]==str(req["request_id"]))
         self.assertEqual(intent["outcome_state"],"CONFIRMED")
 
     def test_rejected_approval_has_no_refund(self):
-        req=self.request(20000); done=self.service.approve_and_refund("tenant-a",str(req["request_id"]),"approver",approved=False)
+        req=self.request(20000); done=self.service.approve_and_refund("tenant-a",str(req["request_id"]),"approver-a",approved=False)
         self.assertEqual(done["status"],"REJECTED"); self.assertEqual(len(self.provider.refunds),0)
 
     def test_amount_over_limit_rejected(self):
@@ -148,8 +147,12 @@ class RefundPostgresTests(unittest.TestCase):
         with TestClient(app_a,base_url="http://testserver") as a, TestClient(app_b,base_url="http://testserver") as b:
             last=None
             for index in range(31):
-                last=(a if index%2 else b).post("/api/v1/auth/login",json={"organization":"absent-org","username":"owner","password":"wrong-password-123"})
-            self.assertEqual(last.status_code,429)
+                with patch("agentkernel.api.rate_time", return_value=59.5 if index < 30 else 60.5):
+                    last=(a if index%2 else b).post("/api/v1/auth/login",json={"organization":"absent-org","username":"owner","password":"wrong-password-123"})
+                self.assertEqual(last.status_code, 401 if index < 30 else 429)
+            with patch("agentkernel.api.rate_time", return_value=120):
+                response = b.post("/api/v1/auth/login", json={"organization":"absent-org","username":"owner","password":"wrong-password-123"})
+            self.assertEqual(response.status_code, 401)
 
 
 if __name__=="__main__": unittest.main()

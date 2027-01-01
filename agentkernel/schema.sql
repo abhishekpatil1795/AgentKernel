@@ -95,3 +95,10 @@ CREATE TRIGGER IF NOT EXISTS flow_immutable BEFORE UPDATE ON workflows BEGIN SEL
 CREATE TRIGGER IF NOT EXISTS step_action_immutable BEFORE UPDATE OF capability,args,depends_on,digest,tenant_id,run_id,key ON steps
 BEGIN SELECT RAISE(ABORT,'immutable step action'); END;
 PRAGMA user_version=1;
+
+CREATE TABLE IF NOT EXISTS rate_limit_events (
+    digest TEXT NOT NULL,
+    occurred_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rate_limit_digest ON rate_limit_events(digest);
+CREATE INDEX IF NOT EXISTS rate_limit_expiry ON rate_limit_events(occurred_at);

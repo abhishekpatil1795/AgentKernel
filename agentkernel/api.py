@@ -1,12 +1,12 @@
 """FastAPI control plane. Local trusted deployment; bind to loopback by default."""
 from __future__ import annotations
 import logging
+import httpx
 import hashlib
 import json
 import os
 import time
-import threading
-from collections import defaultdict,deque
+from time import time as rate_time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -31,8 +31,6 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     @asynccontextmanager
     async def lifespan(_):
         s.initialize()
-        if refund_service is not None:
-            refund_service.initialize()
         if not hosted_origin:
             yield
             return
@@ -40,7 +38,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             yield
             return
         from .cloud_worker import start_worker
-        stop, thread = start_worker(s,effect_runtime=effect_runtime)
+        stop, thread = start_worker(s,effect_runtime=effect_runtime,refund_service=refund_service)
         try:
             yield
         finally:
@@ -48,7 +46,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             thread.join(timeout=12)
             if effect_adapter is not None:
                 effect_adapter.close()
-    app=FastAPI(title="AgentKernel",version="0.3.0",description="Single-host secure mock execution kernel. No external effects.",lifespan=lifespan)
+    app=FastAPI(title="AgentKernel",version="0.3.0",description="Governed refund requests and workflow execution. Stripe test mode only.",lifespan=lifespan)
     app.state.store=s
     app.add_middleware(BoundedBody)
     # testserver is reserved for explicit injected test stores.
@@ -59,30 +57,21 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         if os.getenv("AGENTKERNEL_EXTERNAL_WORKERS")=="true": allowed_hosts.append("api")
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=allowed_hosts,www_redirect=False)
     prefix="/api/v1"
-    attempts:dict[str,deque]=defaultdict(deque)
-    limiter_lock=threading.Lock()
-
-    def auth_limit(request:Request):
-        client=request.client.host if request.client else "local"
-        now=time.monotonic()
-        with limiter_lock:
-            if client not in attempts and len(attempts)>=1000:
-                # Reclaim inactive keys before rejecting a newly seen client.
-                for key in list(attempts):
-                    if not attempts[key] or attempts[key][-1]<now-60:
-                        del attempts[key]
-                if len(attempts)>=1000: raise DomainError(429,"Local authentication rate limit")
-            q=attempts[client]
-            while q and q[0]<now-60:q.popleft()
-            if len(q)>=30:raise DomainError(429,"Too many authentication attempts")
-            q.append(now)
-        # The database bucket is the authority across API replicas; the local
-        # deque above remains a cheap per-process guard against hot loops.
-        digest=hashlib.sha256(("auth-rate:"+client).encode()).hexdigest()
-        window=int(time.time()//60)
+    def rate_limit(digest: str, maximum: int, message: str) -> None:
+        # Store admitted events in a shared rolling window. Kernel writers already
+        # serialize the cleanup, count and insert in one transaction.
         with s.tx() as db:
-            hit=db.execute("INSERT INTO auth_rate_windows(client_digest,window_start,request_count) VALUES(?,?,1) ON CONFLICT(client_digest) DO UPDATE SET window_start=excluded.window_start,request_count=CASE WHEN auth_rate_windows.window_start=excluded.window_start THEN auth_rate_windows.request_count+1 ELSE 1 END RETURNING request_count",(digest,window)).fetchone()
-        if hit["request_count"]>30:raise DomainError(429,"Too many authentication attempts")
+            now = rate_time()
+            db.execute("DELETE FROM rate_limit_events WHERE occurred_at<=?", (now - 60,))
+            hits = db.execute("SELECT count(*) AS hits FROM rate_limit_events WHERE digest=?", (digest,)).fetchone()
+            if hits["hits"] >= maximum:
+                raise DomainError(429, message)
+            db.execute("INSERT INTO rate_limit_events(digest,occurred_at) VALUES (?,?)", (digest, now))
+
+    def auth_limit(request: Request) -> None:
+        client = request.client.host if request.client else "local"
+        digest = hashlib.sha256(("auth-rate:" + client).encode()).hexdigest()
+        rate_limit(digest, 30, "Too many authentication attempts")
 
     @app.middleware("http")
     async def security_headers(request:Request,call_next):
@@ -92,7 +81,8 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             response=JSONResponse({"title":"Cross-origin write rejected","status":403},status_code=403)
         elif request.method=="POST" and request.url.path.rstrip("/") in {prefix+"/auth/login",prefix+"/auth/register"}:
             try:
-                auth_limit(request)
+                from starlette.concurrency import run_in_threadpool
+                await run_in_threadpool(auth_limit, request)
             except DomainError as exc:
                 logging.getLogger("agentkernel.security").warning("Authentication rate limit reached")
                 response=JSONResponse({"title":exc.message,"status":429},status_code=429,headers={"Retry-After":"60"})
@@ -132,10 +122,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         p=resolve(s,token)
         if p.api_key:
             digest=hashlib.sha256(token.encode()).hexdigest()
-            window=int(time.time()//60)
-            with s.tx() as db:
-                hit=db.execute("INSERT INTO api_key_rate_windows(digest,window_start,request_count) VALUES(?,?,1) ON CONFLICT(digest) DO UPDATE SET window_start=excluded.window_start,request_count=CASE WHEN api_key_rate_windows.window_start=excluded.window_start THEN api_key_rate_windows.request_count+1 ELSE 1 END RETURNING request_count",(digest,window)).fetchone()
-            if hit["request_count"]>120: raise DomainError(429,"API key rate limit")
+            rate_limit(digest, 120, "API key rate limit")
             path=request.url.path.removeprefix(prefix)
             required="approvals:decide" if path.endswith("/decision") else ("read" if request.method=="GET" else "write")
             if required not in p.scopes: raise DomainError(403,"API key scope does not allow this operation")
@@ -151,20 +138,30 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         effect_runtime=WorkflowEffectRuntime(effect_ledger,effect_adapter)
         from .refunds import RefundService
         from .stripe_webhooks import InvalidStripeSignature,verify_event
-        from .refund_fake import FakeStripeTestMode
         from .refund_stripe import StripeTestMode
-        stripe_key=os.environ.get("STRIPE_SECRET_KEY","")
-        refund_provider=StripeTestMode(stripe_key) if stripe_key.startswith("sk_test_") else FakeStripeTestMode()
-        refund_service=RefundService(s.dsn,refund_provider,schema=s.schema,daily_limit=int(os.environ.get("REFUND_DAILY_LIMIT_CENTS","100000")))
+        refund_service = RefundService.from_env(s.dsn, schema=s.schema)
+        external_workers = os.getenv("AGENTKERNEL_EXTERNAL_WORKERS") == "true"
+
+        def public_refund(item):
+            return {name: value for name, value in item.items() if name != "provider_binding"}
+
         app.state.refund_service=refund_service
         @app.post(prefix+"/stripe/webhook")
         async def stripe_webhook(request:Request):
             secret=os.environ.get("STRIPE_WEBHOOK_SECRET","")
             if not secret: raise DomainError(503,"Stripe webhook signing secret is not configured")
             try:
-                event=verify_event(await request.body(),request.headers.get("stripe-signature"),secret)
+                raw = await request.body()
+                event=verify_event(raw,request.headers.get("stripe-signature"),secret)
+                if event.get("livemode") is True:
+                    raise InvalidStripeSignature("Live Stripe events are disabled")
             except InvalidStripeSignature as exc:
                 raise DomainError(400,str(exc)) from exc
+            from starlette.concurrency import run_in_threadpool
+            try:
+                await run_in_threadpool(refund_service.apply_webhook, event, raw)
+            except ValueError as exc:
+                raise DomainError(422, "Stripe refund evidence does not match the request") from exc
             with s.tx() as db:
                 inserted=db.execute("INSERT INTO stripe_webhook_events(event_id,event_type,received_at) VALUES(?,?,?) ON CONFLICT(event_id) DO NOTHING",(event["id"],event["type"],time.time())).rowcount
             return {"received":True,"duplicate":inserted==0}
@@ -178,32 +175,51 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         ))
         @app.post(prefix+"/refunds",status_code=201)
         def refund_create(data:RefundRequestBody,request:Request,p:Principal=P):
+            if p.role != "owner":
+                raise DomainError(403, "Owner role required")
             idempotency_key=request.headers.get("idempotency-key","")
             if not idempotency_key or len(idempotency_key)>200: raise DomainError(400,"Idempotency-Key header required (1 to 200 characters)")
             request_id=str(uuid5(UUID("b716c5e0-4ed9-4c7a-8311-5f2596df1682"),p.tenant_id+":"+idempotency_key))
-            try: return refund_service.request(p.tenant_id,data.payment_id,data.amount,request_id)
-            except ValueError as exc: raise DomainError(422,str(exc)) from exc
+            try:
+                item = refund_service.request(p.tenant_id, data.payment_id, data.amount, request_id, data.reason)
+                return public_refund(item)
+            except ValueError as exc:
+                raise DomainError(422, str(exc)) from exc
+            except httpx.HTTPError as exc:
+                raise DomainError(503, "Test payment provider unavailable. Reuse the same idempotency key.") from exc
         @app.get(prefix+"/refunds")
         def refund_list(p:Principal=P):
             with refund_service._tx() as db:
-                return [dict(item) for item in db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s ORDER BY created_at DESC LIMIT 500",(p.tenant_id,)).fetchall()]
+                return [public_refund(item) for item in db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s ORDER BY created_at DESC LIMIT 500",(p.tenant_id,)).fetchall()]
         @app.get(prefix+"/refunds/config")
         def refund_config(p:Principal=P):
             return {"provider":"stripe_test" if isinstance(refund_service.provider,StripeTestMode) else "local_fake","mode":"test_only","daily_limit_cents":refund_service.daily_limit}
+        @app.get(prefix+"/refunds/spending")
+        def refund_spending(p: Principal = P):
+            with refund_service._tx() as db:
+                totals = db.execute("""SELECT COALESCE(sum(amount) FILTER (WHERE status='REFUNDED'),0) AS refunded,
+                    COALESCE(sum(amount) FILTER (WHERE status NOT IN ('REFUNDED','FAILED','REJECTED')),0) AS reserved
+                    FROM refund_requests WHERE tenant_id=%s AND (created_at AT TIME ZONE 'UTC')::date=
+                    (now() AT TIME ZONE 'UTC')::date""", (p.tenant_id,)).fetchone()
+            return {**totals, "limit": refund_service.daily_limit, "currency": "USD", "basis": "UTC request date"}
+
         @app.get(prefix+"/refunds/{request_id}")
-        def refund_status(request_id:str,p:Principal=P):
+        def refund_status(request_id:UUID,p:Principal=P):
             with refund_service._tx() as db:
                 item=db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s AND request_id=%s",(p.tenant_id,request_id)).fetchone()
                 if not item: raise DomainError(404,"Refund request not found")
-                return dict(item)
+                return public_refund(item)
         @app.get(prefix+"/refunds/{request_id}/audit")
-        def refund_audit(request_id:str,p:Principal=P):
+        def refund_audit(request_id:UUID,p:Principal=P):
             with refund_service._tx() as db:
                 return [dict(item) for item in db.execute("SELECT seq,event,details,created_at FROM refund_audit WHERE tenant_id=%s AND request_id=%s ORDER BY seq",(p.tenant_id,request_id)).fetchall()]
         @app.post(prefix+"/refunds/{request_id}/decision")
-        def refund_decision(request_id:str,data:RefundDecisionBody,p:Principal=P):
+        def refund_decision(request_id:UUID,data:RefundDecisionBody,p:Principal=P):
             if p.role!="approver": raise DomainError(403,"Approver role required")
-            try: return refund_service.approve_and_refund(p.tenant_id,request_id,p.user_id,approved=data.approved)
+            try:
+                item = refund_service.approve_and_refund(p.tenant_id,str(request_id),p.user_id,
+                                                        approved=data.approved,dispatch=not external_workers)
+                return public_refund(item)
             except KeyError as exc: raise DomainError(404,"Refund request not found") from exc
     @app.post(prefix+"/auth/register",status_code=201)
     def register_route(data:Credentials,request:Request):

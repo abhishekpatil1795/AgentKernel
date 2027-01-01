@@ -19,6 +19,11 @@ services:
       DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
       AGENTKERNEL_EXTERNAL_WORKERS: "true"
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      REFUND_MAX_AMOUNT_CENTS: ${REFUND_MAX_AMOUNT_CENTS:-50000}
+      REFUND_WINDOW_DAYS: ${REFUND_WINDOW_DAYS:-30}
+      REFUND_APPROVAL_AMOUNT_CENTS: ${REFUND_APPROVAL_AMOUNT_CENTS:-10000}
+      REFUND_DAILY_LIMIT_CENTS: ${REFUND_DAILY_LIMIT_CENTS:-100000}
+      REFUND_MODEL_PROVIDERS: ${REFUND_MODEL_PROVIDERS:-mock-primary}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct}
@@ -44,6 +49,12 @@ services:
       DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      REFUND_MAX_AMOUNT_CENTS: ${REFUND_MAX_AMOUNT_CENTS:-50000}
+      REFUND_WINDOW_DAYS: ${REFUND_WINDOW_DAYS:-30}
+      REFUND_APPROVAL_AMOUNT_CENTS: ${REFUND_APPROVAL_AMOUNT_CENTS:-10000}
+      REFUND_DAILY_LIMIT_CENTS: ${REFUND_DAILY_LIMIT_CENTS:-100000}
+      REFUND_MODEL_PROVIDERS: ${REFUND_MODEL_PROVIDERS:-mock-primary}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
@@ -54,6 +65,12 @@ services:
     command: ["python", "-m", "agentkernel.reconciler_service"]
     environment:
       DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      REFUND_MAX_AMOUNT_CENTS: ${REFUND_MAX_AMOUNT_CENTS:-50000}
+      REFUND_WINDOW_DAYS: ${REFUND_WINDOW_DAYS:-30}
+      REFUND_APPROVAL_AMOUNT_CENTS: ${REFUND_APPROVAL_AMOUNT_CENTS:-10000}
+      REFUND_DAILY_LIMIT_CENTS: ${REFUND_DAILY_LIMIT_CENTS:-100000}
+      REFUND_MODEL_PROVIDERS: ${REFUND_MODEL_PROVIDERS:-mock-primary}
       RECONCILE_POLL_SECONDS: "2"
     depends_on:
       api: { condition: service_healthy }

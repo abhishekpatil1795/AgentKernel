@@ -18,7 +18,7 @@ def process_claim(store, task, effect_runtime=None):
         finish(store,task,result)
 
 
-def start_worker(store, *, effect_runtime=None):
+def start_worker(store, *, effect_runtime=None, refund_service=None):
     stop=threading.Event()
     def work():
         worker="hosted-demo-"+id_()[:8]
@@ -30,6 +30,9 @@ def start_worker(store, *, effect_runtime=None):
                         effect_runtime.reconcile_tenant_once(tenant_id,worker+"-reconcile")
                         if stop.is_set(): break
                     next_reconcile=time.monotonic()+2
+                if refund_service is not None:
+                    refund_service.run_pending(reconcile=False)
+                    refund_service.run_pending(reconcile=True)
                 task=claim(store,worker,30)
                 if not task:
                     stop.wait(3)

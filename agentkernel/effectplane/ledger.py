@@ -419,7 +419,7 @@ class PostgresEffectLedger:
             self._audit(db, tenant_id, "effect.escalated", intent["run_id"], intent_id=intent_id, escalation_id=escalation_id, reason_code=reason_code)
             return escalation_id
 
-    def claim_reconciliation(self, tenant_id: str, worker_id: str, lease_seconds: int = 30) -> ReconcileClaim | None:
+    def claim_reconciliation(self, tenant_id: str, worker_id: str, lease_seconds: int = 30, *, run_id: str | None = None, exclude_contract: str | None = None) -> ReconcileClaim | None:
         if lease_seconds < 1:
             raise ValueError("lease_seconds must be positive")
         now = self.clock.now()
@@ -428,10 +428,12 @@ class PostgresEffectLedger:
                     (SELECT r.external_etag FROM effect_receipts r WHERE r.tenant_id=i.tenant_id AND r.intent_id=i.intent_id AND r.external_etag IS NOT NULL ORDER BY r.observed_at DESC,r.receipt_id DESC LIMIT 1) AS expected_postcondition_etag
                 FROM effect_intents i
                 WHERE i.tenant_id=%s AND i.dispatch_phase IN ('DISPATCHED','RECONCILING','COMPENSATING')
+                  AND (%s::text IS NULL OR i.run_id=%s)
+                  AND (%s::text IS NULL OR i.contract_id<>%s)
                   AND (i.next_reconcile_at IS NULL OR i.next_reconcile_at<=%s)
                   AND (i.reconcile_lease_until IS NULL OR i.reconcile_lease_until<=%s)
                 ORDER BY COALESCE(i.next_reconcile_at,i.created_at),i.created_at
-                LIMIT 1 FOR UPDATE OF i SKIP LOCKED""", (tenant_id, now, now)).fetchone()
+                LIMIT 1 FOR UPDATE OF i SKIP LOCKED""", (tenant_id, run_id, run_id, exclude_contract, exclude_contract, now, now)).fetchone()
             if not row:
                 return None
             fence = row["fencing_token"] + 1

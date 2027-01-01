@@ -101,3 +101,10 @@ DROP TRIGGER IF EXISTS flow_immutable ON workflows;
 CREATE TRIGGER flow_immutable BEFORE UPDATE ON workflows FOR EACH ROW EXECUTE FUNCTION reject_kernel_update();
 DROP TRIGGER IF EXISTS step_action_immutable ON steps;
 CREATE TRIGGER step_action_immutable BEFORE UPDATE OF capability,args,depends_on,digest,tenant_id,run_id,key ON steps FOR EACH ROW EXECUTE FUNCTION reject_kernel_update();
+
+CREATE TABLE IF NOT EXISTS rate_limit_events (
+    digest TEXT NOT NULL,
+    occurred_at DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rate_limit_digest ON rate_limit_events(digest);
+CREATE INDEX IF NOT EXISTS rate_limit_expiry ON rate_limit_events(occurred_at);

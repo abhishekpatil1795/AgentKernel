@@ -166,4 +166,4 @@ class WorkflowEffectRuntime:
         return True
 
     def reconcile_tenant_once(self, tenant_id: str, worker_id: str):
-        return self.reconciler().reconcile_once(tenant_id, worker_id)
+        return self.reconciler().reconcile_once(tenant_id, worker_id, exclude_contract="agentkernel-refund")
