@@ -62,6 +62,16 @@ class RefundPostgresTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.service.approve_and_refund("tenant-a",str(rec["request_id"]),"owner-a",approved=True)
 
+    def test_harden_provider_outage(self):
+        import httpx
+        key = str(self.request()["request_id"])
+        with self.service._tx() as db:
+            db.execute("UPDATE refund_requests SET status='PROCESSING' WHERE request_id=%s",(key,))
+        with patch.object(self.provider,"get_payment",side_effect=httpx.ReadTimeout("down")):
+            self.service.run_pending(reconcile=True)
+        with self.service._tx() as db:
+            self.assertEqual(self.service._get(db,"tenant-a",key)["status"],"ESCALATED")
+
     def test_success_approval_path_refunds_and_audits(self):
         req=self.request(20000); self.assertEqual(req["status"],"PENDING_APPROVAL")
         done=self.service.approve_and_refund("tenant-a",str(req["request_id"]),"approver-a",approved=True)

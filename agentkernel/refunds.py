@@ -77,7 +77,7 @@ class RefundAdapter:
                                           tenant_id=tenant_id, request_id=request_id)
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             # A lookup failure must not be interpreted as authoritative absence or resubmitted.
-            return LookupResult(True, False, {"provider_lookup": "unavailable"}, ExternalResponse(503))
+            return LookupResult(None, False, {"provider_lookup": "unavailable"})
         if refund:
             return LookupResult(True, True, {}, self.response(refund))
         # Absence does not justify a new write beyond Stripe's idempotency window.
@@ -343,7 +343,7 @@ class RefundService:
                             raise ValueError("Current refund policy requires review")
                         self._payment(tenant_id, rec["payment_id"], rec["amount"])
                         self._dispatch(db, rec, approved=bool(rec["approved_by"]))
-                    except (ValueError, EffectLedgerError):
+                    except (ValueError, httpx.HTTPError, EffectLedgerError):
                         if not self._intent(db, rec):
                             with db.transaction():
                                 return self._transition(db, rec, "ESCALATED", "policy_review_required")

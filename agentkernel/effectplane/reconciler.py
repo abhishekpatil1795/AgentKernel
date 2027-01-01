@@ -82,7 +82,7 @@ class EffectReconciler:
             if lookup.found is True:
                 return self._record_outcome(claim, OutcomeState.CONFIRMED, "LOOKUP", lookup.evidence)
             authoritative_absence = lookup.found is False and lookup.authoritative
-            if lookup.found is None and not retry_inside_horizon:
+            if lookup.found is None and (not retry_inside_horizon or claim.contract_id == "agentkernel-refund"):
                 self._reschedule(claim, "LOOKUP_INDETERMINATE", lookup.evidence)
                 return ReconcileResult(claim.intent_id, "rescheduled", OutcomeState.INDETERMINATE, claim.fencing_token)
 
