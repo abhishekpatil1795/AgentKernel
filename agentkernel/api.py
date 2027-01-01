@@ -181,7 +181,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             if not idempotency_key or len(idempotency_key)>200: raise DomainError(400,"Idempotency-Key header required (1 to 200 characters)")
             request_id=str(uuid5(UUID("b716c5e0-4ed9-4c7a-8311-5f2596df1682"),p.tenant_id+":"+idempotency_key))
             try:
-                item = refund_service.request(p.tenant_id, data.payment_id, data.amount, request_id, data.reason)
+                item = refund_service.request(p.tenant_id, data.payment_id, data.amount, request_id, data.reason, requester=p.user_id)
                 return public_refund(item)
             except ValueError as exc:
                 raise DomainError(422, str(exc)) from exc
@@ -220,6 +220,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
                 item = refund_service.approve_and_refund(p.tenant_id,str(request_id),p.user_id,
                                                         approved=data.approved,dispatch=not external_workers)
                 return public_refund(item)
+            except PermissionError as exc: raise DomainError(403,"Independent approver required") from exc
             except KeyError as exc: raise DomainError(404,"Refund request not found") from exc
     @app.post(prefix+"/auth/register",status_code=201)
     def register_route(data:Credentials,request:Request):

@@ -54,6 +54,14 @@ class RefundPostgresTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"remaining payment"):
             self.request(41000)
 
+    def test_harden_requester(self):
+        rec = self.request(12000)
+        self.assertEqual(rec["requested_by"], "owner-a")
+        with self.service._tx() as db:
+            db.execute("UPDATE users SET role='approver' WHERE id='owner-a'")
+        with self.assertRaises(PermissionError):
+            self.service.approve_and_refund("tenant-a",str(rec["request_id"]),"owner-a",approved=True)
+
     def test_success_approval_path_refunds_and_audits(self):
         req=self.request(20000); self.assertEqual(req["status"],"PENDING_APPROVAL")
         done=self.service.approve_and_refund("tenant-a",str(req["request_id"]),"approver-a",approved=True)

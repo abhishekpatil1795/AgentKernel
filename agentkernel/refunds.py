@@ -156,7 +156,7 @@ class RefundService:
             raise ValueError("Payment is not eligible under refund policy")
         return payment
 
-    def request(self, tenant_id, payment_id, amount, request_id, reason=None):
+    def request(self, tenant_id, payment_id, amount, request_id, reason=None, *, requester=None):
         def existing(rec):
             if (rec["payment_id"], rec["amount"], rec["reason"]) != (payment_id, amount, reason):
                 raise ValueError("Idempotency key already binds a different refund")
@@ -178,6 +178,10 @@ class RefundService:
             prior = self._get(db, tenant_id, request_id)
             if prior:
                 return existing(prior)
+            actor = db.execute("""SELECT id FROM users WHERE tenant_id=%s AND role='owner'
+                AND (%s::text IS NULL OR id=%s) ORDER BY id LIMIT 1""", (tenant_id,requester,requester)).fetchone()
+            if not actor:
+                raise PermissionError("Owner role required")
             totals = db.execute("""SELECT
                 COALESCE(sum(amount) FILTER (WHERE (created_at AT TIME ZONE 'UTC')::date =
                          (now() AT TIME ZONE 'UTC')::date),0) AS daily,
@@ -193,9 +197,9 @@ class RefundService:
                 if not reason:
                     status = "PENDING_APPROVAL"
             rec = db.execute("""INSERT INTO refund_requests
-                (tenant_id,request_id,payment_id,amount,status,approval_required,provider_binding,reason)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
-                (tenant_id, request_id, payment_id, amount, status, approval, self.provider.binding, reason)).fetchone()
+                (tenant_id,request_id,payment_id,amount,status,approval_required,provider_binding,reason,requested_by)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                (tenant_id, request_id, payment_id, amount, status, approval, self.provider.binding, reason, actor["id"])).fetchone()
             self._audit(db, tenant_id, request_id, "requested")
             return rec
 
@@ -207,7 +211,7 @@ class RefundService:
             if rec["status"] == "PENDING_APPROVAL":
                 approver = db.execute("SELECT role FROM users WHERE tenant_id=%s AND id=%s",
                                       (tenant_id, approver_id)).fetchone()
-                if not approver or approver["role"] != "approver":
+                if not rec["requested_by"] or rec["requested_by"] == approver_id or not approver or approver["role"] != "approver":
                     raise PermissionError("Approver role required")
                 rec = self._transition(db, rec, "READY" if approved else "REJECTED",
                                        "approval_granted" if approved else "approval_rejected", approver=approver_id)
