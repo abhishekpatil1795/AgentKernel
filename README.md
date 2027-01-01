@@ -41,6 +41,10 @@ Open the [AgentKernel hosted demo](https://agentkernel-cloud-demo.onrender.com/)
 
 The [browser sandbox](https://abhishekpatil1795.github.io/AgentKernel/) is separate from the backend. It uses fictional records in the browser and is not real authentication.
 
+### Model providers
+
+`model.generate` supports ordered `openai` and `anthropic` providers as well as local `mock-primary` / `mock-backup`. Configure `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` only in the worker environment; provider requests have a 15 second timeout and responses never authorize tools or refunds. Each result and audit event records provider, model, input/output tokens and an estimated `cost_microusd`, using default rates of $0.10/$0.50 per million input/output tokens. Override rates with the corresponding `*_INPUT_USD_PER_MILLION` and `*_OUTPUT_USD_PER_MILLION` variables. The demo and new agents default to mocks, so running them does not make paid calls. Rates checked against the [OpenAI API pricing table](https://developers.openai.com/api/docs/pricing) and [Claude Haiku 5.5 API pricing](https://platform.claude.com/docs/en/models/haiku-5-5/overview).
+
 ## Run locally
 
 Python 3.12 or newer is required. Create a virtual environment and install the pinned dependencies:
@@ -88,7 +92,7 @@ python -m unittest discover -s tests -p "test_effectplane*.py" -v
 python -m unittest discover -s tests -p "test_postgres.py" -v
 ```
 
-The seeded benchmark compares naive retries, database lease fencing alone, and EffectPlane under modeled faults. It is a deterministic simulation, not a provider or throughput measurement. Its recorded results are in [benchmark_results.json](benchmarks/benchmark_results.json) and [benchmark_summary.md](benchmarks/benchmark_summary.md).
+The PostgreSQL benchmark drives EffectPlane and stable-key simple retry code against the same local flaky ASGI server. The latest 100-run result confirmed all 100 effects with zero missing or duplicate effects for both strategies; EffectPlane reconciled 69 outcomes and had a higher local p95 (197 ms versus 9 ms). That result does not show a correctness advantage over this simple retry baseline or establish provider throughput. The separate chaos tests cover expired idempotency horizons and stale-worker fences. Results are in [benchmark_results.json](benchmarks/benchmark_results.json) and [benchmark_summary.md](benchmarks/benchmark_summary.md).
 
 ## Project map
 
@@ -104,9 +108,16 @@ The seeded benchmark compares naive retries, database lease fencing alone, and E
 
 ## Current boundaries
 
-- Built-in finance and model actions are synthetic. External services require an explicitly configured HTTPS adapter and allow-listed routes.
-- The hosted worker and reconciler currently run in the same service process; this is not a claim of multi-region or production scheduler guarantees.
+- The default model providers and finance ledger are synthetic. Optional OpenAI/Anthropic calls send prompts to those providers; the refund path can call Stripe test mode only and routes the financial effect through EffectPlane.
+- The hosted single-service mode can run worker and reconciler in-process. The local Compose stack also supports separate API, worker, and reconciler containers; neither mode is a claim of multi-region or production scheduler guarantees.
 - Contract approval, tenant scope, current database state, and fencing remain runtime requirements. A drafted contract is never executable by itself.
 - PostgreSQL locking and trigger behavior must be verified on PostgreSQL; SQLite tests do not prove those guarantees.
+- Enterprise SSO/OIDC, distributed API-key rate limiting, production backup automation, external alert delivery, production-scale concurrency/load benchmarking, and a full visual screenshot/Lighthouse suite are not complete. The local Compose stack has a process-local API-key limit, daily dump job, Prometheus scrape, and a local Alertmanager receiver. The comparative benchmark uses a local flaky API; it is not a provider or production load test.
 
 For design details, start with the [architecture](docs/architecture.md), [threat model](docs/threat-model.md), [EffectPlane runtime guide](docs/effectplane-runtime.md), and [extension guide](docs/effectplane-extensions.md).
+
+The [refund quickstart](docs/refund-quickstart.md) documents the PostgreSQL API flow, policy defaults, Stripe test mode boundary and stable idempotency key requirements.
+
+Owners can create scoped API keys with `POST /api/v1/api-keys` (`read`, `write`, and/or `approvals:decide`), receive the bearer value once, and revoke by the returned `key_id` with `DELETE /api/v1/api-keys/{key_id}`. Only a SHA-256 digest is persisted. Keys expire after at most 90 days. This local implementation does not provide SSO/OIDC.
+
+Run the local system benchmark with `make benchmark`. It reads only `AGENTKERNEL_TEST_POSTGRES` from the process environment or `.env`, creates and drops a temporary schema, and sends requests only to the in-process chaos API. It does not call Stripe or model providers. Results are written to `benchmarks/benchmark_results.json` and `benchmarks/benchmark_summary.md`.

@@ -281,15 +281,12 @@ def claim(s:Store,worker_id:str,lease_seconds:float=10)->Claim|None:
         return None
 
 def execute(c:Claim)->dict:
-    """Pure computations. Never perform external effect or open a network socket."""
+    """Run bounded model requests and local computations; external tools stay in EffectPlane."""
     args=ARG_TYPES[c.capability].model_validate(c.args).model_dump()
     if c.capability=="model.generate":
-        attempted=[]
-        for provider in c.providers:
-            attempted.append(provider)
-            if provider=="mock-primary" and args["simulate_failure"]: continue
-            return {"provider":provider,"attempted":attempted,"mock":True,"summary":f"Mock analysis of {len(args['prompt'])} characters","input_digest":hash_(args["prompt"])}
-        raise RuntimeError("Authorized mock providers unavailable")
+        from .models import generate
+        result,attempted=generate(args["prompt"],c.providers,simulate_failure=args["simulate_failure"])
+        return {"provider":result.provider,"attempted":attempted,"mock":result.provider.startswith("mock-"),"summary":result.text if result.provider.startswith("mock-") else result.text,"model":result.model,"input_tokens":result.input_tokens,"output_tokens":result.output_tokens,"cost_microusd":result.cost_microusd,"input_digest":hash_(args["prompt"])}
     if c.capability=="document.inspect":
         return {"word_count":len(args["text"].split()),"character_count":len(args["text"]),"digest":hash_(args["text"]),"mock":True}
     if c.capability=="finance.record":
@@ -325,6 +322,7 @@ def finish(s:Store,c:Claim,result:dict|None,error:str|None=None)->bool:
         release(db,st,COST[st["capability"]])
         db.execute("UPDATE steps SET status='COMPLETED',result=?,error=NULL,lease_until=NULL,worker_id=NULL WHERE tenant_id=? AND run_id=? AND key=?",(canonical(result),t,r,k))
         if len(result.get("attempted",[]))>1: audit(db,t,"model.fallback",r,step=k,attempted=result["attempted"],provider=result["provider"])
-        audit(db,t,"task.completed",r,step=k,fence=c.fence,cost=COST[st["capability"]],result_hash=hash_(result))
+        usage={name:result[name] for name in ("provider","model","input_tokens","output_tokens","cost_microusd") if name in result}
+        audit(db,t,"task.completed",r,step=k,fence=c.fence,cost=COST[st["capability"]],result_hash=hash_(result),**usage)
         refresh(db,t,r)
         return True

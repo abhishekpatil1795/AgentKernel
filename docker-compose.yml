@@ -1,31 +1,95 @@
-# Optional local reference configuration. Not tested here (Docker unavailable).
+name: agentkernel
 services:
-  api:
-    build: .
-    ports:
-      - "127.0.0.1:8000:8000"
+  postgres:
+    image: postgres:16-alpine
     environment:
-      AGENTKERNEL_DB: /app/data/agentkernel.db
-    volumes:
-      - kernel_data:/app/data
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+      POSTGRES_DB: agentkernel
+      POSTGRES_USER: agentkernel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-only-change-me}
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready')"]
+      test: ["CMD-SHELL", "pg_isready -U agentkernel -d agentkernel"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 20
+  api:
+    build: .
+    command: ["uvicorn", "agentkernel.postgres_app:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
+      AGENTKERNEL_EXTERNAL_WORKERS: "true"
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      OIDC_ISSUER: http://localhost:8081/realms/agentkernel
+      OIDC_DISCOVERY_URL: http://keycloak:8080/realms/agentkernel/.well-known/openid-configuration
+      OIDC_BACKCHANNEL_ORIGIN: http://keycloak:8080/realms/agentkernel
+      OIDC_CLIENT_ID: agentkernel-local
+      OIDC_CLIENT_SECRET: local-development-only
+      OIDC_REDIRECT_URI: http://localhost:8000/api/v1/auth/oidc/callback
+      OIDC_TENANT_NAME: ${OIDC_TENANT_NAME:-agentkernel-oidc-demo}
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ready')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
   worker:
     build: .
-    command: ["python","-m","agentkernel.worker"]
+    command: ["python", "-m", "agentkernel.worker", "--poll", "1"]
     environment:
-      AGENTKERNEL_DB: /app/data/agentkernel.db
-    volumes:
-      - kernel_data:/app/data
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+      DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
-      api:
-        condition: service_healthy
+      api: { condition: service_healthy }
+    restart: unless-stopped
+  reconciler:
+    build: .
+    command: ["python", "-m", "agentkernel.reconciler_service"]
+    environment:
+      DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
+      RECONCILE_POLL_SECONDS: "2"
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+  backup:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["while true; do pg_dump -Fc -h postgres -U agentkernel agentkernel > /backups/agentkernel-$(date -u +%Y%m%dT%H%M%SZ).dump && find /backups -type f -name '*.dump' -mtime +7 -delete; sleep 86400; done"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-local-only-change-me}
+    volumes: ["backups:/backups"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes: ["./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "./ops/alerts.yml:/etc/prometheus/alerts.yml:ro", "prometheus_data:/prometheus"]
+    depends_on: { api: { condition: service_healthy } }
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    ports: ["127.0.0.1:9093:9093"]
+    volumes: ["./ops/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro"]
+    depends_on: { api: { condition: service_healthy } }
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: local-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: local-development-only
+      KC_HOSTNAME: http://localhost:8081
+    ports: ["127.0.0.1:8081:8080"]
+    volumes: ["./ops/keycloak:/opt/keycloak/data/import:ro"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
 volumes:
-  kernel_data:
+  postgres_data:
+  backups:
+  prometheus_data:

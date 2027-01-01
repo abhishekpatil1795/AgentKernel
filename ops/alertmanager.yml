@@ -1,0 +1,10 @@
+route:
+  receiver: local-api-log
+  group_wait: 5s
+  group_interval: 30s
+  repeat_interval: 1h
+receivers:
+  - name: local-api-log
+    webhook_configs:
+      - url: http://api:8000/internal/alerts
+        send_resolved: true

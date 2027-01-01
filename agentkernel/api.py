@@ -1,6 +1,7 @@
 """FastAPI control plane. Local trusted deployment; bind to loopback by default."""
 from __future__ import annotations
 import logging
+import hashlib
 import json
 import os
 import time
@@ -9,25 +10,33 @@ from collections import defaultdict,deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
+from uuid import UUID,uuid5
 from fastapi import FastAPI, Depends, Header, Request, HTTPException
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse,PlainTextResponse,RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .security import BoundedBody,WRITE_METHODS
-from .auth import Principal,add_member,login,logout,owner,register,resolve
+from .auth import Principal,add_member,login,logout,owner,register,resolve,create_api_key,revoke_api_key,session
 from .contracts import Agent,Budget,Credentials,Member,Policy,RunRequest,Workflow
 from .kernel import create_agent,create_workflow,submit,detail,public_run,decoded,set_policy,cancel,decide
 from .store import Store,DomainError,row,rows,audit,verify_audit
+from .refunds import RefundRequestBody,RefundDecisionBody
 
 def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     s=store or Store()
     effect_runtime=None
     effect_adapter=None
+    refund_service=None
     @asynccontextmanager
     async def lifespan(_):
         s.initialize()
+        if refund_service is not None:
+            refund_service.initialize()
         if not hosted_origin:
+            yield
+            return
+        if os.getenv("AGENTKERNEL_EXTERNAL_WORKERS")=="true":
             yield
             return
         from .cloud_worker import start_worker
@@ -47,6 +56,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     if hosted_origin:
         from urllib.parse import urlsplit
         allowed_hosts = [urlsplit(hosted_origin).hostname]
+        if os.getenv("AGENTKERNEL_EXTERNAL_WORKERS")=="true": allowed_hosts.append("api")
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=allowed_hosts,www_redirect=False)
     prefix="/api/v1"
     attempts:dict[str,deque]=defaultdict(deque)
@@ -98,7 +108,8 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
 
     @app.exception_handler(DomainError)
     async def domain_error(request:Request,exc:DomainError):
-        return JSONResponse({"type":"about:blank","title":exc.message,"status":exc.status,"instance":request.url.path,"request_id":request.state.request_id},status_code=exc.status,media_type="application/problem+json")
+        headers={"Retry-After":"60"} if exc.status==429 else None
+        return JSONResponse({"type":"about:blank","title":exc.message,"status":exc.status,"instance":request.url.path,"request_id":request.state.request_id},status_code=exc.status,media_type="application/problem+json",headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request:Request,exc:RequestValidationError):
@@ -107,10 +118,31 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
                  "type":e["type"]} for e in exc.errors()[:30]]
         return JSONResponse({"type":"about:blank","title":"Request validation failed","status":422,"request_id":request.state.request_id,"errors":errors},status_code=422,media_type="application/problem+json")
 
-    def principal(authorization:str|None=Header(default=None))->Principal:
+    def principal(request:Request,authorization:str|None=Header(default=None))->Principal:
         if not authorization or not authorization.startswith("Bearer "):
             raise DomainError(401,"Bearer token required")
-        return resolve(s,authorization[7:])
+        token=authorization[7:]
+        p=resolve(s,token)
+        if p.api_key:
+            # Keep API key budgets independent from interactive login limits.
+            # The key itself is never retained in the limiter map.
+            digest=hashlib.sha256(token.encode()).hexdigest()
+            now=time.monotonic()
+            with limiter_lock:
+                limiter_key="api:"+digest
+                if limiter_key not in attempts and len(attempts)>=1000:
+                    for key in list(attempts):
+                        if not attempts[key] or attempts[key][-1]<now-60:
+                            del attempts[key]
+                    if len(attempts)>=1000: raise DomainError(429,"API key rate limit")
+                q=attempts[limiter_key]
+                while q and q[0]<now-60:q.popleft()
+                if len(q)>=120: raise DomainError(429,"API key rate limit")
+                q.append(now)
+            path=request.url.path.removeprefix(prefix)
+            required="approvals:decide" if path.endswith("/decision") else ("read" if request.method=="GET" else "write")
+            if required not in p.scopes: raise DomainError(403,"API key scope does not allow this operation")
+        return p
 
     P=Depends(principal)
     if getattr(s,"hosted",False):
@@ -120,6 +152,13 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         effect_ledger=PostgresEffectLedger(s.dsn,schema=s.schema,testing=s.testing)
         effect_adapter=configured_http_adapter_from_env()
         effect_runtime=WorkflowEffectRuntime(effect_ledger,effect_adapter)
+        from .refunds import RefundService
+        from .refund_fake import FakeStripeTestMode
+        from .refund_stripe import StripeTestMode
+        stripe_key=os.environ.get("STRIPE_SECRET_KEY","")
+        refund_provider=StripeTestMode(stripe_key) if stripe_key.startswith("sk_test_") else FakeStripeTestMode()
+        refund_service=RefundService(s.dsn,refund_provider,schema=s.schema,daily_limit=int(os.environ.get("REFUND_DAILY_LIMIT_CENTS","100000")))
+        app.state.refund_service=refund_service
         app.state.effectplane_ledger=effect_ledger
         app.state.effectplane_runtime=effect_runtime
         app.include_router(create_effectplane_router(
@@ -128,6 +167,35 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             webhook_secret=os.environ.get("EFFECTPLANE_WEBHOOK_SECRET").encode() if os.environ.get("EFFECTPLANE_WEBHOOK_SECRET") else None,
             reconciler=effect_runtime.reconciler(),
         ))
+        @app.post(prefix+"/refunds",status_code=201)
+        def refund_create(data:RefundRequestBody,request:Request,p:Principal=P):
+            idempotency_key=request.headers.get("idempotency-key","")
+            if not idempotency_key or len(idempotency_key)>200: raise DomainError(400,"Idempotency-Key header required (1 to 200 characters)")
+            request_id=str(uuid5(UUID("b716c5e0-4ed9-4c7a-8311-5f2596df1682"),p.tenant_id+":"+idempotency_key))
+            try: return refund_service.request(p.tenant_id,data.payment_id,data.amount,request_id)
+            except ValueError as exc: raise DomainError(422,str(exc)) from exc
+        @app.get(prefix+"/refunds")
+        def refund_list(p:Principal=P):
+            with refund_service._tx() as db:
+                return [dict(item) for item in db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s ORDER BY created_at DESC LIMIT 500",(p.tenant_id,)).fetchall()]
+        @app.get(prefix+"/refunds/config")
+        def refund_config(p:Principal=P):
+            return {"provider":"stripe_test" if isinstance(refund_service.provider,StripeTestMode) else "local_fake","mode":"test_only","daily_limit_cents":refund_service.daily_limit}
+        @app.get(prefix+"/refunds/{request_id}")
+        def refund_status(request_id:str,p:Principal=P):
+            with refund_service._tx() as db:
+                item=db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s AND request_id=%s",(p.tenant_id,request_id)).fetchone()
+                if not item: raise DomainError(404,"Refund request not found")
+                return dict(item)
+        @app.get(prefix+"/refunds/{request_id}/audit")
+        def refund_audit(request_id:str,p:Principal=P):
+            with refund_service._tx() as db:
+                return [dict(item) for item in db.execute("SELECT seq,event,details,created_at FROM refund_audit WHERE tenant_id=%s AND request_id=%s ORDER BY seq",(p.tenant_id,request_id)).fetchall()]
+        @app.post(prefix+"/refunds/{request_id}/decision")
+        def refund_decision(request_id:str,data:RefundDecisionBody,p:Principal=P):
+            if p.role!="approver": raise DomainError(403,"Approver role required")
+            try: return refund_service.approve_and_refund(p.tenant_id,request_id,p.user_id,approved=data.approved)
+            except KeyError as exc: raise DomainError(404,"Refund request not found") from exc
     @app.post(prefix+"/auth/register",status_code=201)
     def register_route(data:Credentials,request:Request):
         return register(s,data.organization,data.username,data.password)
@@ -140,12 +208,58 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             if exc.status==401: logging.getLogger("agentkernel.security").warning("Authentication failed")
             raise
 
+    @app.get(prefix+"/auth/oidc/start")
+    def oidc_start():
+        issuer=os.getenv("OIDC_ISSUER","").rstrip("/"); client_id=os.getenv("OIDC_CLIENT_ID",""); redirect_uri=os.getenv("OIDC_REDIRECT_URI","")
+        if not issuer or not client_id or not redirect_uri: raise DomainError(503,"OIDC is not configured")
+        try:
+            from .oidc import discovery,start
+            metadata=discovery(issuer,os.getenv("OIDC_DISCOVERY_URL") or None); url,state,private=start(issuer,client_id,redirect_uri,metadata)
+        except Exception as exc: raise DomainError(503,"OIDC provider unavailable") from exc
+        nonce,verifier=private.split(":",1)
+        with s.tx() as db:
+            db.execute("DELETE FROM oidc_login_states WHERE expires_at<=?",(time.time(),))
+            db.execute("INSERT INTO oidc_login_states(state,nonce,verifier,issuer,metadata,expires_at) VALUES(?,?,?,?,?,?)",(state,nonce,verifier,issuer,json.dumps(metadata),time.time()+300))
+        return RedirectResponse(url,status_code=302)
+
+    @app.get(prefix+"/auth/oidc/callback")
+    def oidc_callback(code:str,state:str):
+        with s.tx() as db:
+            record=db.execute("DELETE FROM oidc_login_states WHERE state=? AND expires_at>? RETURNING nonce,verifier,issuer,metadata",(state,time.time())).fetchone()
+        if not record: raise DomainError(401,"OIDC state invalid or expired")
+        try:
+            nonce,verifier,issuer=record["nonce"],record["verifier"],record["issuer"]
+            metadata=json.loads(record["metadata"])
+            from .oidc import exchange
+            claims=exchange(code,verifier,nonce,issuer,os.environ["OIDC_CLIENT_ID"],os.environ["OIDC_CLIENT_SECRET"],os.environ["OIDC_REDIRECT_URI"],metadata)
+            tenant_name=os.environ["OIDC_TENANT_NAME"].casefold()
+            username=claims.get("preferred_username")
+            if not isinstance(username,str) or not username: raise ValueError("OIDC username claim missing")
+            with s.read() as db:
+                user=db.execute("SELECT u.* FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE t.name=? AND u.username=?",(tenant_name,username.casefold())).fetchone()
+            if not user: raise DomainError(403,"OIDC identity is not provisioned for this tenant")
+            tenant_id=user["tenant_id"]
+            with s.tx() as db:
+                audit(db,tenant_id,"auth.oidc.login",actor=user["id"],issuer=issuer)
+                result=session(db,Principal(tenant_id,user["id"],user["role"]))
+            return RedirectResponse("/#agentkernel_session="+json.dumps(result,separators=(",",":"),ensure_ascii=True).encode().hex(),status_code=303)
+        except DomainError: raise
+        except Exception as exc:
+            logging.getLogger("agentkernel.oidc").warning("OIDC callback failed (%s): %s",type(exc).__name__,str(exc)[:240])
+            raise DomainError(401,"OIDC login failed") from exc
+
     @app.post(prefix+"/auth/logout")
     def logout_route(authorization:str=Header(),p:Principal=P):
         return logout(s,authorization[7:],p)
 
     @app.post(prefix+"/members",status_code=201)
     def member_route(data:Member,p:Principal=P): return add_member(s,p,data.username,data.password)
+    @app.post(prefix+"/api-keys",status_code=201)
+    def api_key_create(data:dict, p:Principal=P):
+        if set(data)-{"name","scopes","ttl_seconds"}: raise DomainError(422,"Invalid API key fields")
+        return create_api_key(s,p,str(data.get("name","")),data.get("scopes",[]),data.get("ttl_seconds",86400))
+    @app.delete(prefix+"/api-keys/{key_id}")
+    def api_key_revoke(key_id:str,p:Principal=P): return revoke_api_key(s,p,key_id)
 
     @app.get(prefix+"/agents")
     def agents(p:Principal=P):
@@ -253,6 +367,15 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     def ready():
         with s.read() as db: db.execute("SELECT count(*) FROM tenants").fetchone()
         return {"status":"ready","storage":"postgresql" if hosted_origin else "sqlite","mode":"hosted-synthetic" if hosted_origin else "local-mock"}
+    @app.get("/metrics",include_in_schema=False)
+    def metrics():return PlainTextResponse("# HELP agentkernel_api_ready API process readiness.\n# TYPE agentkernel_api_ready gauge\nagentkernel_api_ready 1\n",media_type="text/plain; version=0.0.4")
+    @app.post("/internal/alerts",include_in_schema=False)
+    async def alerts(request:Request):
+        try: payload=await request.json()
+        except Exception: raise DomainError(400,"Invalid alert payload")
+        names=[str(item.get("labels",{}).get("alertname","unknown"))[:80] for item in payload.get("alerts",[])[:50] if isinstance(item,dict)] if isinstance(payload,dict) else []
+        logging.getLogger("agentkernel.alerts").warning("Prometheus alert notification: %s",names)
+        return {"received":len(names)}
 
     static=Path(__file__).with_name("static")
     app.mount("/static",StaticFiles(directory=static),name="static")
@@ -264,6 +387,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         content=(static/"index.html").read_text(encoding="utf-8")
         content=content.replace("AgentKernel / Local reference implementation","AgentKernel / Hosted synthetic demo").replace("Connect to your organization's control plane.","Use fictional data only. Never reuse a real password.").replace("New here? Create a workspace to start configuring agent capabilities and workflows.","Hosted portfolio demo: execution and finance effects are synthetic. Use fictional usernames and a unique demo password.")
         content=content.replace('data-effectplane-enabled="false"','data-effectplane-enabled="true"')
+        content=content.replace('data-refunds-enabled="false"','data-refunds-enabled="true"')
         return HTMLResponse(content)
     return app
 

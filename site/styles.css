@@ -19,13 +19,16 @@ a { color:var(--accent); }
 .brand { display:flex; align-items:center; gap: var(--space-sm); font-size:1.25rem; font-weight:750; letter-spacing:-.035em; line-height:1.1; }
 .brand small { display:block; color:var(--muted); font-size:.75rem; font-weight:500; letter-spacing:normal; margin-top: var(--space-2xs); }
 .brand-accent { color:var(--accent); }
-.brand-mark { width:28px; height:28px; display:grid; grid-template-columns:repeat(2,1fr); gap: var(--space-2xs); transform:rotate(45deg); flex:0 0 auto; }
+.brand-mark { width:36px; height:36px; display:block; flex:0 0 auto; }
 .brand-mark i { background:var(--accent); border-radius:2px; }
 .brand-mark i:nth-child(2) { opacity:.5; }
 .brand-mark i:nth-child(3) { opacity:.75; }
 .brand-mark i:nth-child(4) { background:transparent; border:1px solid var(--accent); }
 .auth-screen { min-height:100dvh; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); max-width:1600px; margin-inline: auto; }
-.auth-copy { display:flex; flex-direction:column; justify-content:space-between; gap: 48px; padding: 48px var(--space-2xl); background:var(--sidebar); border-right:1px solid var(--border); }
+.auth-copy { display:flex; flex-direction:column; justify-content:space-between; gap: 48px; padding: 48px var(--space-2xl); color:#fff8f6; background:linear-gradient(155deg,rgba(54,38,59,.48),rgba(54,38,59,.38)),radial-gradient(110% 55% at 15% 5%,#736fca 0%,transparent 75%),radial-gradient(90% 55% at 100% 78%,#e9635b 0%,transparent 72%),linear-gradient(155deg,#36263b 12%,#a74757 58%,#fab3ae 100%); border-right:1px solid var(--border); }
+.auth-copy h1,.auth-copy .brand,.auth-copy strong { color:#fff8f6; }
+.auth-copy .brand-accent { color:#fff8f6; }
+.auth-copy p,.auth-copy small,.auth-copy .auth-footer { color:#fff0ee; }
 .auth-intro { max-width:512px; padding-block: 32px; }
 .auth-intro h1 { font-size:3.5rem; line-height:1.04; max-width:12ch; margin-bottom: var(--space-lg); }
 .auth-intro>p { color:var(--muted); font-size:1.1rem; max-width:36ch; margin-bottom: var(--space-xl); }

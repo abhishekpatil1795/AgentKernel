@@ -1,11 +1,10 @@
 # EffectPlane benchmark
 
-Seed: `17` · identical workload: `150` runs · deterministic virtual-time model.
+Seed `17` · 100 paired runs · fault-injected ASGI mock · PostgreSQL temporary schema.
 
-| Strategy | Duplicates | Ledger drift | Corrupted edits | False compensations | Escalation P/R | Budget discrepancy | p95 virtual s | Mean reconcile calls |
-|---|---|---|---|---|---|---|---|---|
-| naive_retry | 71 | 71 | 26 | 58 | 0.0000 / 0.0000 | 71 | 1.0 | 0.6133 |
-| lease_only | 71 | 71 | 26 | 26 | 0.0000 / 0.0000 | 71 | 1.5 | 0.7867 |
-| agentkernel_effectplane | 0 | 0 | 0 | 0 | 1.0000 / 1.0000 | 0 | 3.0 | 1.0 |
+| Strategy | Confirmed | Missing | Duplicates | Reconciliations | p95 wall seconds |
+|---|---:|---:|---:|---:|---:|
+| simple_retry | 100 | 0 | 0 | 0 | 0.008909 |
+| effectplane | 100 | 0 | 0 | 69 | 0.197223 |
 
-These are simulated policy outcomes over seeded fault scenarios. They do not claim PostgreSQL concurrency, trigger, or external-provider verification.
+The simple-retry baseline uses a stable idempotency key and retries one 5xx once. EffectPlane persists dispatch intent, then reconciles uncertain outcomes through lookup. This run is local test infrastructure, not a live-provider performance claim.

@@ -12,6 +12,8 @@ class Principal:
     tenant_id:str
     user_id:str
     role:str
+    scopes:tuple[str,...]=()
+    api_key:bool=False
 
 PASSWORD_ITERATIONS=600_000
 LEGACY_ITERATIONS=310_000
@@ -78,10 +80,33 @@ def login(store:Store,org:str,username:str,password:str)->dict:
 
 def resolve(store:Store,token:str)->Principal:
     if not 20<=len(token)<=128: raise DomainError(401,"Invalid bearer token")
+    digest=hashlib.sha256(token.encode()).hexdigest()
     with store.read() as db:
         user=db.execute("SELECT u.* FROM sessions s JOIN users u ON u.tenant_id=s.tenant_id AND u.id=s.user_id WHERE s.digest=? AND s.expires_at>?",(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone()
-    if not user: raise DomainError(401,"Invalid or expired session")
-    return Principal(user["tenant_id"],user["id"],user["role"])
+        if user: return Principal(user["tenant_id"],user["id"],user["role"])
+        key=db.execute("SELECT k.*,u.role FROM api_keys k JOIN users u ON u.tenant_id=k.tenant_id AND u.id=k.user_id WHERE k.digest=? AND k.revoked_at IS NULL AND k.expires_at>?",(digest,time.time())).fetchone()
+    if not key: raise DomainError(401,"Invalid or expired bearer token")
+    import json
+    return Principal(key["tenant_id"],key["user_id"],key["role"],tuple(json.loads(key["scopes"])),True)
+
+def create_api_key(store:Store,p:Principal,name:str,scopes:list[str],ttl_seconds:int)->dict:
+    owner(p)
+    allowed={"read","write","approvals:decide"}
+    if not name or len(name)>80 or not scopes or len(set(scopes))!=len(scopes) or not set(scopes)<=allowed: raise DomainError(422,"Invalid API key name or scopes")
+    if not 60<=ttl_seconds<=7776000: raise DomainError(422,"API key expiry must be between 60 seconds and 90 days")
+    token="ak_"+secrets.token_urlsafe(32); digest=hashlib.sha256(token.encode()).hexdigest(); key_id=id_(); now=time.time()
+    import json
+    with store.tx() as db:
+        db.execute("INSERT INTO api_keys(id,digest,tenant_id,user_id,name,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)",(key_id,digest,p.tenant_id,p.user_id,name,json.dumps(scopes),now,now+ttl_seconds))
+        audit(db,p.tenant_id,"api_key.created",actor=p.user_id,name=name,scopes=scopes)
+    return {"token":token,"key_id":key_id,"name":name,"scopes":scopes,"expires_at":now+ttl_seconds}
+
+def revoke_api_key(store:Store,p:Principal,digest:str)->dict:
+    owner(p)
+    with store.tx() as db:
+        changed=db.execute("UPDATE api_keys SET revoked_at=? WHERE id=? AND tenant_id=? AND revoked_at IS NULL",(time.time(),digest,p.tenant_id))
+        if changed.rowcount: audit(db,p.tenant_id,"api_key.revoked",actor=p.user_id,key_digest=digest)
+    return {"revoked":bool(changed.rowcount)}
 
 def logout(store:Store,token:str,p:Principal)->dict:
     """Revoke exactly the authenticated session, never sibling sessions."""

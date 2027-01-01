@@ -296,7 +296,7 @@ class PostgresEffectLedger:
                 fencing_token,outcome_state,dispatch_phase,attempt_count,next_reconcile_at)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'INDETERMINATE','DISPATCHED',1,%s)""",
                 (intent_id, tenant_id, run_id, node_id, contract.contract_id, contract.version, contract.effect_class.value, contract.tool_name,
-                 idempotency_key, idempotency_expires_at, digest, json.dumps(canonical_args, sort_keys=True, separators=(",", ":")), target_resource_id, approval_digest_sha256, precondition_etag, fencing_token, now))
+                 idempotency_key, idempotency_expires_at, digest, json.dumps(canonical_args, sort_keys=True, separators=(",", ":")), target_resource_id, approval_digest_sha256, precondition_etag, fencing_token, now + timedelta(seconds=30)))
             db.execute("""INSERT INTO effect_budget_holds(hold_id,tenant_id,intent_id,reserved_amount,hold_state)
                 VALUES (%s,%s,%s,%s,'RESERVED')""", (str(uuid4()), tenant_id, intent_id, hold_amount))
             self._audit(db, tenant_id, "effect.dispatched", run_id, intent_id=intent_id, node_id=node_id, contract_id=contract.contract_id, contract_version=contract.version, digest=digest, fencing_token=fencing_token, reserved=str(amount))
