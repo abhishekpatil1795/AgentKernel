@@ -1,8 +1,12 @@
 {
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
+    "@stripe/cli": "^1.57.0",
     "lighthouse": "^13.9.1",
     "playwright": "^1.66.1"
   },
-  "scripts": {"test:oidc":"node tests/oidc-login.cjs"}
+  "scripts": {
+    "test:oidc": "node tests/oidc-login.cjs",
+    "lighthouse:signed-in": "node tests/lighthouse-signed-in.cjs"
+  }
 }

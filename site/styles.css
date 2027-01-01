@@ -223,6 +223,22 @@ legend { font-size:.875rem; font-weight:600; padding: 0 var(--space-2xs); }
   .icon-button { padding: var(--space-xs); font-size:.75rem; }
   #dialog-body,.dialog-header { padding: var(--space-md); }
 }
+
+/* Shared layout for public product and legal draft pages. */
+.limits { width:min(calc(100% - 32px),880px); margin:0 auto; padding:clamp(28px,7vw,80px) 0; }
+.limits-nav { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:clamp(44px,8vw,88px); }
+.limits h1 { font-size:clamp(2.25rem,6vw,4rem); line-height:1.05; max-width:14ch; margin:0 0 20px; }
+.limits .lede { color:var(--muted); font-size:1.125rem; max-width:62ch; margin-bottom:40px; }
+.limits-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.limits-card { padding:22px; border:1px solid var(--border); border-radius:var(--radius); background:var(--panel); }
+.limits-card h2 { font-size:1.125rem; margin:0 0 12px; }
+.limits-card p,.limits-card li { color:var(--muted); font-size:.9375rem; }
+.limits-card ul { padding-left:20px; margin:0; }
+.limits-card li+li { margin-top:8px; }
+.limits-callout { margin-top:20px; padding:20px 22px; border:1px solid var(--border); background:var(--accent-dark); border-radius:var(--radius); }
+.limits-callout p { margin:0; }
+.limits-foot { color:var(--muted); font-size:.875rem; margin-top:36px; }
+@media(max-width:640px) { .limits-grid { grid-template-columns:1fr; } .limits-nav { align-items:flex-start; flex-direction:column; } }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important; scroll-behavior:auto!important; } }
 
 .sandbox-quick{display:flex;gap:var(--space-sm);flex-wrap:wrap;margin-top:var(--space-md)}

@@ -65,6 +65,21 @@ def _anthropic(prompt: str, transport: httpx.BaseTransport | None) -> ModelResul
     return ModelResult("anthropic", data.get("model", model), text, input_tokens, output_tokens, _cost("anthropic", input_tokens, output_tokens))
 
 
+def _ollama(prompt: str, transport: httpx.BaseTransport | None) -> ModelResult:
+    """Call a local Ollama server; local inference is accounted at zero API cost."""
+    base_url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+    model = os.environ.get("OLLAMA_MODEL", "qwen3:4b-instruct")
+    timeout = httpx.Timeout(120.0, connect=3.0)
+    with httpx.Client(timeout=timeout, transport=transport, trust_env=False) as client:
+        response = client.post(base_url + "/api/generate", json={"model": model, "prompt": prompt, "stream": False, "options": {"num_predict": 1000}})
+        response.raise_for_status()
+    data = response.json()
+    text = data.get("response")
+    if not isinstance(text, str):
+        raise RuntimeError("Ollama response was missing generated text")
+    return ModelResult("ollama", str(data.get("model", model)), text, int(data.get("prompt_eval_count", 0)), int(data.get("eval_count", 0)), 0)
+
+
 def generate(prompt: str, providers: list[str], *, simulate_failure: bool = False, transport: httpx.BaseTransport | None = None) -> tuple[ModelResult, list[str]]:
     """Try only the explicitly configured providers, in order, with a hard timeout."""
     attempted: list[str] = []
@@ -80,6 +95,8 @@ def generate(prompt: str, providers: list[str], *, simulate_failure: bool = Fals
                 return _openai(prompt, transport), attempted
             if provider == "anthropic":
                 return _anthropic(prompt, transport), attempted
+            if provider == "ollama":
+                return _ollama(prompt, transport), attempted
         except (httpx.HTTPError, RuntimeError) as exc:
             errors.append(exc)
     raise RuntimeError("Configured model providers unavailable") from (errors[-1] if errors else None)
