@@ -19,7 +19,7 @@ a { color:var(--accent); }
 .brand { display:flex; align-items:center; gap: var(--space-sm); font-size:1.25rem; font-weight:750; letter-spacing:-.035em; line-height:1.1; }
 .brand small { display:block; color:var(--muted); font-size:.75rem; font-weight:500; letter-spacing:normal; margin-top: var(--space-2xs); }
 .brand-accent { color:var(--accent); }
-.brand-mark { width:28px; height:28px; display:grid; grid-template-columns:repeat(2,1fr); gap: var(--space-2xs); transform:rotate(45deg); flex:0 0 auto; }
+.brand-mark { width:36px; height:36px; display:block; flex:0 0 auto; }
 .brand-mark i { background:var(--accent); border-radius:2px; }
 .brand-mark i:nth-child(2) { opacity:.5; }
 .brand-mark i:nth-child(3) { opacity:.75; }
