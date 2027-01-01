@@ -129,7 +129,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         from .refund_stripe import StripeTestMode
         stripe_key=os.environ.get("STRIPE_SECRET_KEY","")
         refund_provider=StripeTestMode(stripe_key) if stripe_key.startswith("sk_test_") else FakeStripeTestMode()
-        refund_service=RefundService(s.dsn,refund_provider,schema=s.schema)
+        refund_service=RefundService(s.dsn,refund_provider,schema=s.schema,daily_limit=int(os.environ.get("REFUND_DAILY_LIMIT_CENTS","100000")))
         app.state.refund_service=refund_service
         app.state.effectplane_ledger=effect_ledger
         app.state.effectplane_runtime=effect_runtime
@@ -145,12 +145,23 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             if not idempotency_key: raise DomainError(400,"Idempotency-Key header required")
             try: return refund_service.request(p.tenant_id,data.payment_id,data.amount,idempotency_key)
             except ValueError as exc: raise DomainError(422,str(exc)) from exc
+        @app.get(prefix+"/refunds")
+        def refund_list(p:Principal=P):
+            with refund_service._tx() as db:
+                return [dict(item) for item in db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s ORDER BY created_at DESC LIMIT 500",(p.tenant_id,)).fetchall()]
+        @app.get(prefix+"/refunds/config")
+        def refund_config(p:Principal=P):
+            return {"provider":"stripe_test" if isinstance(refund_service.provider,StripeTestMode) else "local_fake","mode":"test_only","daily_limit_cents":refund_service.daily_limit}
         @app.get(prefix+"/refunds/{request_id}")
         def refund_status(request_id:str,p:Principal=P):
             with refund_service._tx() as db:
                 item=db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s AND request_id=%s",(p.tenant_id,request_id)).fetchone()
                 if not item: raise DomainError(404,"Refund request not found")
                 return dict(item)
+        @app.get(prefix+"/refunds/{request_id}/audit")
+        def refund_audit(request_id:str,p:Principal=P):
+            with refund_service._tx() as db:
+                return [dict(item) for item in db.execute("SELECT seq,event,details,created_at FROM refund_audit WHERE tenant_id=%s AND request_id=%s ORDER BY seq",(p.tenant_id,request_id)).fetchall()]
         @app.post(prefix+"/refunds/{request_id}/decision")
         def refund_decision(request_id:str,data:RefundDecisionBody,p:Principal=P):
             if p.role!="approver": raise DomainError(403,"Approver role required")
@@ -292,6 +303,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         content=(static/"index.html").read_text(encoding="utf-8")
         content=content.replace("AgentKernel / Local reference implementation","AgentKernel / Hosted synthetic demo").replace("Connect to your organization's control plane.","Use fictional data only. Never reuse a real password.").replace("New here? Create a workspace to start configuring agent capabilities and workflows.","Hosted portfolio demo: execution and finance effects are synthetic. Use fictional usernames and a unique demo password.")
         content=content.replace('data-effectplane-enabled="false"','data-effectplane-enabled="true"')
+        content=content.replace('data-refunds-enabled="false"','data-refunds-enabled="true"')
         return HTMLResponse(content)
     return app
 

@@ -3,11 +3,13 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const API = "/api/v1";
 const EFFECTPLANE_ENABLED = document.querySelector("#app-screen")?.dataset.effectplaneEnabled === "true";
+const REFUNDS_ENABLED = document.querySelector("#app-screen")?.dataset.refundsEnabled === "true";
 const CAPABILITIES = ["model.generate", "document.inspect", "finance.record"];
-const PROVIDERS = ["mock-primary", "mock-backup"];
+const PROVIDERS = ["openai", "anthropic", "mock-primary", "mock-backup"];
 const PAGES = {
   overview: "Overview", agents: "Agents", workflows: "Workflows", runs: "Executions",
-  approvals: "Approvals", policies: "Policies", audit: "Audit log", effects: "Reconciliation", workers: "Workers", settings: "Settings"
+  approvals: "Approvals", policies: "Policies", audit: "Audit log", effects: "Reconciliation", workers: "Workers", settings: "Settings",
+  ...(REFUNDS_ENABLED ? { refunds: "Refunds" } : {})
 };
 const DEMO_NODES = [
   { key: "inspect", capability: "document.inspect", args: { text: "Synthetic invoice INV-001 for 100 units. Review for demonstration." }, depends_on: [] },
@@ -21,6 +23,7 @@ let snapshot = {};
 let refreshing = false;
 let requestVersion = 0;
 let runFilter = 'all';
+let refundIdempotencyKey = null;
 const policyDrafts = new Map();
 
 function readSession() {
@@ -36,6 +39,8 @@ function saveSession(value) {
     else sessionStorage.removeItem("agentkernel-session");
   } catch { /* Private mode: session remains in memory. */ }
 }
+function refundKeySaved(value) { try { if (value) sessionStorage.setItem("agentkernel-refund-idempotency-key",value); else sessionStorage.removeItem("agentkernel-refund-idempotency-key"); } catch { /* in-memory key still protects retries in this page */ } }
+function readRefundKey() { try { return sessionStorage.getItem("agentkernel-refund-idempotency-key"); } catch { return null; } }
 function e(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -154,6 +159,7 @@ function signOut() {
   runFilter = 'all';
   policyDrafts.clear();
   saveSession(null);
+  refundKeySaved(null);
   snapshot = {};
   if ($("#dialog").open) $("#dialog").close();
   $("#app-screen").hidden = true; $("#auth-screen").hidden = false;
@@ -189,11 +195,11 @@ $("#auth-form").addEventListener("submit", async event => {
 const PAGE_ENDPOINTS = {
   overview: ["/dashboard", "/runs", "/workflows", "/approvals"],
   agents: ["/agents"], workflows: ["/workflows", "/agents"],
-  runs: ["/runs", "/workflows"], approvals: ["/approvals", "/runs"],
+  runs: ["/runs", "/workflows"], approvals: ["/approvals", "/runs"], refunds: REFUNDS_ENABLED ? ["/refunds","/refunds/config"] : [],
   policies: ["/policies"], audit: ["/audit-events"], effects: EFFECTPLANE_ENABLED ? ["/effectplane/intents", "/effectplane/escalations", "/effectplane/contracts"] : [], workers: ["/workers"], settings: ["/budgets"]
 };
 function navigate(target) {
-  if (!PAGES[target] || (target === "effects" && !EFFECTPLANE_ENABLED)) return;
+  if (!PAGES[target] || (target === "effects" && !EFFECTPLANE_ENABLED) || (target === "refunds" && !REFUNDS_ENABLED)) return;
   page = target;
   $("#breadcrumb-title").textContent = PAGES[page];
   $$(".nav-item[data-page]").forEach(item => {
@@ -343,6 +349,14 @@ function approvals() {
         '<span class="mono" title="' + e(a.digest) + '">' + e(shortId(a.digest)) + "</span>", button("Review", "approval-detail", a.id, isPending(a.status) ? "primary" : "secondary")
       ])) : empty("No approval requests", "Approval-gated actions will appear here when a worker reaches the corresponding step.")));
 }
+function refunds() {
+  const items=list("refunds");
+  const config=get("refunds/config")||{};
+  const mode=config.provider==="stripe_test"?"Stripe test mode":"Local fake provider · try pi_demo_1000";
+  const form='<form id="refund-request-form" class="inline-form"><label>Test payment ID<input name="payment_id" required pattern="pi_[A-Za-z0-9]+" placeholder="pi_demo_1000"></label><label>Amount in cents<input name="amount" required type="number" min="1" max="100000000"></label><button class="primary" type="submit">Request refund</button><p class="muted">'+e(mode)+'. Requests are checked against amount, payment age, remaining balance and daily budget. Larger requests wait for a separate approver.</p><div class="form-error" role="alert" hidden></div></form>';
+  return header("Refunds", "Review test-only requests, approvals, EffectPlane dispatch and final provider status.")+
+    (errorCard("refunds")||card("New refund request","Stripe test mode only",form)+card("Refund request history",items.length+" requests",items.length?table(["Request","Payment","Amount (cents)","Status","Approver","Stripe refund","Actions"],items.map(r=>[linkId(r.request_id,"refund-detail"),e(r.payment_id),amount(r.amount),status(r.status),value(r.approved_by),value(r.provider_refund_id),r.status==="PENDING_APPROVAL"&&session?.role==="approver"?button("Review","refund-review",r.request_id,"primary"):button("Details","refund-detail",r.request_id)])):empty("No refund requests","Submit a Stripe test payment request to begin.")));
+}
 function policies() {
   const configured = list("policies");
   const all = [...new Set(CAPABILITIES.concat(configured.map(p => p.capability)))];
@@ -431,7 +445,7 @@ function settings() {
 }
 function renderPage() {
   if (!session) return;
-  const render = { overview, agents, workflows, runs, approvals, policies, audit, effects, workers, settings }[page];
+  const render = { overview, agents, workflows, runs, approvals, refunds, policies, audit, effects, workers, settings }[page];
   $("#page").innerHTML = render();
 }
 
@@ -472,9 +486,9 @@ function checkGroup(title, name, choices, selected) {
   return "<fieldset><legend>" + e(title) + "</legend>" + choices.map(choice => '<label class="checkbox-label"><input type="checkbox" name="' + e(name) + '" value="' + e(choice) + '"' + (selected.includes(choice) ? " checked" : "") + '><span class="mono">' + e(choice) + "</span></label>").join("") + "</fieldset>";
 }
 async function agentNew() {
-  formDialog("Register agent version", "Assign a capability allowlist and ordered synthetic provider fallback. Reusing a name creates a new immutable version.",
+  formDialog("Register agent version", "Assign a capability allowlist and ordered model provider fallback. Model responses remain untrusted data. Reusing a name creates a new immutable version.",
     input("Agent name", "name", { placeholder: "Invoice assistant" }) + checkGroup("Tool capabilities", "capabilities", CAPABILITIES, []) +
-    checkGroup("Model providers (primary then backup)", "providers", PROVIDERS, PROVIDERS), "Register agent",
+    checkGroup("Model providers (primary then fallback)", "providers", PROVIDERS, ["mock-primary", "mock-backup"]), "Register agent",
     async data => {
       const agent = await api("/agents", { method: "POST", body: { name: data.get("name"), capabilities: data.getAll("capabilities"), providers: data.getAll("providers") } });
       closeDialog(); toast("Registered " + (agent.name || "agent") + " version " + (agent.version ?? "")); navigate("agents");
@@ -579,7 +593,7 @@ function demo() {
     '<fieldset class="spaced-fieldset"><legend>Confirmation</legend><label class="checkbox-label"><input type="checkbox" required name="confirm"><span>I authorize these three policy changes.</span></label></fieldset><p class="form-note">Provisioning uses multiple API operations. If one fails, earlier successful changes remain recorded.</p>',
     "Provision demo", async () => {
       for (const cap of CAPABILITIES) await api("/policies/" + encodeURIComponent(cap), { method: "PUT", body: { effect: cap === "finance.record" ? "approval" : "allow" } });
-      const agent = await api("/agents", { method:"POST", body:{name:"Synthetic invoice assistant", capabilities:CAPABILITIES, providers:PROVIDERS} });
+      const agent = await api("/agents", { method:"POST", body:{name:"Synthetic invoice assistant", capabilities:CAPABILITIES, providers:["mock-primary", "mock-backup"]} });
       const flow = await api("/workflows", { method:"POST", body:{name:"Synthetic invoice review", agent_id:agent.id, nodes:DEMO_NODES} });
       toast("Demo workflow created. Launch it and review the approval request.");
       closeDialog(); navigate("workflows");
@@ -676,6 +690,38 @@ async function handle(event) {
       case "run-replay": await replay(id); break;
       case "run-cancel-confirm": confirmCancel(id); break;
       case "approval-detail": await approvalDetail(id); break;
+      case "refund-detail": {
+        const r=await api("/refunds/"+encodeURIComponent(id)),events=await api("/refunds/"+encodeURIComponent(id)+"/audit");
+        openDialog("Refund request",details([["Request",value(r.request_id)],["Payment",value(r.payment_id)],["Amount (cents)",amount(r.amount)],["Status",status(r.status)],["Approver",value(r.approved_by)],["Stripe refund",value(r.provider_refund_id)],["Updated",e(when(r.updated_at))]])+"<p class=\"dialog-note\">Refund dispatch uses EffectPlane with a stable idempotency key.</p><h3>Refund audit history</h3>"+(events.length?table(["Event","Time","Details"],events.map(x=>[e(x.event),e(when(x.created_at)),e(pretty(x.details))])):'<p class="muted">No events recorded.</p>'));
+        break;
+      }
+      case "refund-review": {
+        const r=await api("/refunds/"+encodeURIComponent(id));
+        openDialog("Review test refund",details([["Payment",value(r.payment_id)],["Amount (cents)",amount(r.amount)],["Status",status(r.status)]])+"<div class=\"dialog-actions\">"+button("Reject","refund-decision-reject",id,"danger-button")+button("Approve and refund","refund-decision-approve",id,"primary")+"</div>");
+        break;
+      }
+      case "refund-decision-approve": case "refund-decision-reject": {
+        control.disabled=true;
+        try { const r=await api("/refunds/"+encodeURIComponent(id)+"/decision",{method:"POST",body:{approved:action==="refund-decision-approve"}}); toast("Refund status: "+r.status); closeDialog(); refresh(); }
+        finally { control.disabled=false; }
+        break;
+      }
+      case "refund-detail": {
+        const r=await api("/refunds/"+encodeURIComponent(id));
+        openDialog("Refund request",details([["Request",value(r.request_id)],["Payment",value(r.payment_id)],["Amount (cents)",amount(r.amount)],["Status",status(r.status)],["Approval",value(r.approved_by)],["Stripe refund",value(r.provider_refund_id)],["Updated",e(when(r.updated_at))]])+"<p class=\"dialog-note\">The provider call is routed through the EffectPlane ledger with a stable idempotency key.</p>");
+        break;
+      }
+      case "refund-review": {
+        const r=await api("/refunds/"+encodeURIComponent(id));
+        openDialog("Approve test refund",details([["Payment",value(r.payment_id)],["Amount (cents)",amount(r.amount)],["Status",status(r.status)]])+"<div class=\"dialog-actions\">"+button("Reject","refund-decision-reject",id,"danger-button")+button("Approve and refund","refund-decision-approve",id,"primary")+"</div>");
+        break;
+      }
+      case "refund-decision-approve": case "refund-decision-reject": {
+        control.disabled=true;
+        try { const r=await api("/refunds/"+encodeURIComponent(id)+"/decision",{method:"POST",body:{approved:action==="refund-decision-approve"}}); toast("Refund status: "+r.status); closeDialog(); refresh(); }
+        finally { control.disabled=false; }
+        break;
+      }
       case "approval-approve": case "approval-reject":
         control.disabled = true;
         try {
@@ -723,6 +769,15 @@ async function handle(event) {
   } catch (error) { toast(error.message, true); }
 }
 document.addEventListener("click", handle);
+document.addEventListener("submit",async event=>{
+  if(event.target.id!=="refund-request-form")return;
+  event.preventDefault();
+  const form=event.target,error=form.querySelector("[role=alert]"),submit=form.querySelector("button[type=submit]");
+  error.hidden=true;submit.disabled=true;submit.setAttribute("aria-busy","true");
+  try { const data=new FormData(form);refundIdempotencyKey=refundIdempotencyKey||readRefundKey()||uuid();refundKeySaved(refundIdempotencyKey);await api("/refunds",{method:"POST",headers:{"Idempotency-Key":refundIdempotencyKey},body:{payment_id:data.get("payment_id"),amount:Number(data.get("amount"))}});toast("Refund request recorded.");form.reset();refundIdempotencyKey=null;refundKeySaved(null);refresh(); }
+  catch(err){if(err.status) { refundIdempotencyKey=null;refundKeySaved(null); }error.textContent=err.message;error.hidden=false;}
+  finally{submit.disabled=false;submit.removeAttribute("aria-busy");}
+});
 document.addEventListener("change", event => {
   const target = event.target;
   if (target.id === "run-filter") {
@@ -733,11 +788,13 @@ document.addEventListener("change", event => {
     policyDrafts.set(target.dataset.capability, target.value);
   }
 });
+document.addEventListener("input",event=>{if(event.target.form?.id==="refund-request-form"){refundIdempotencyKey=null;refundKeySaved(null);}});
 try {
   const theme = localStorage.getItem("agentkernel-theme");
   if (["light","dark"].includes(theme)) document.documentElement.dataset.theme = theme;
 } catch { /* optional preference */ }
 setAuthMode("login");
 if (!EFFECTPLANE_ENABLED) $("[data-page='effects']").hidden = true;
+if (!REFUNDS_ENABLED) $("[data-page='refunds']").hidden = true;
 if (session) showApp();
 setInterval(() => refresh({ background:true }), 10000);

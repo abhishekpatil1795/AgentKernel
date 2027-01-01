@@ -15,7 +15,7 @@ class Member(Strict):
     password: str = Field(min_length=10,max_length=128)
 
 Capability = Literal["model.generate","document.inspect","finance.record"]
-Provider = Literal["mock-primary","mock-backup"]
+Provider = Literal["mock-primary","mock-backup","openai","anthropic"]
 Effect = Literal["allow","deny","approval"]
 
 class Agent(Strict):

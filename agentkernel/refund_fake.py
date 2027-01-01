@@ -9,6 +9,7 @@ class FakeStripeTestMode:
         self.payments = {}
         self.refunds = {}
         self.timeout_after_accept = False
+        self.add_payment("pi_demo_1000", 50000)
 
     def add_payment(self, payment_id: str, amount: int, created_at=None):
         self.payments[payment_id] = Payment(payment_id, amount, created_at or datetime.now(timezone.utc))

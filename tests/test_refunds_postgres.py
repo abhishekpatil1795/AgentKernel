@@ -47,6 +47,17 @@ class RefundPostgresTests(unittest.TestCase):
     def test_amount_over_limit_rejected(self):
         with self.assertRaises(ValueError): self.request(50001)
 
+    def test_daily_budget_is_enforced_under_tenant_lock(self):
+        self.service.daily_limit=25000
+        self.request(20000)
+        with self.assertRaisesRegex(ValueError,"daily refund budget"):
+            self.request(6000)
+
+    def test_refunds_cannot_exceed_payment_balance(self):
+        self.request(30000)
+        with self.assertRaisesRegex(ValueError,"remaining payment amount"):
+            self.request(20001)
+
     def test_same_request_twice_is_idempotent(self):
         key=str(uuid.uuid4()); first=self.request(5000,key); second=self.request(5000,key)
         self.assertEqual(first["request_id"],second["request_id"])
@@ -67,11 +78,13 @@ class RefundPostgresTests(unittest.TestCase):
     def test_authenticated_api_request_approval_and_status(self):
         app=create_app(self.store,hosted_origin="http://testserver")
         with TestClient(app,base_url="http://testserver") as client:
+            self.assertIn('data-refunds-enabled="true"',client.get("/").text)
             service=app.state.refund_service
             service.provider=self.provider
             owner=client.post("/api/v1/auth/register",json={"organization":"Api Refund Org","username":"owner","password":"owner-password-123"})
             self.assertEqual(owner.status_code,201)
             owner_headers={"Authorization":"Bearer "+owner.json()["token"]}
+            self.assertEqual(client.get("/api/v1/refunds/config",headers=owner_headers).json()["provider"],"local_fake")
             member=client.post("/api/v1/members",headers=owner_headers,json={"username":"approver","password":"approver-password-123"})
             self.assertEqual(member.status_code,201)
             approver=client.post("/api/v1/auth/login",json={"organization":"Api Refund Org","username":"approver","password":"approver-password-123"})
@@ -80,10 +93,13 @@ class RefundPostgresTests(unittest.TestCase):
             self.assertEqual(requested.status_code,201,requested.text)
             rid=requested.json()["request_id"]
             self.assertEqual(requested.json()["status"],"PENDING_APPROVAL")
+            self.assertEqual(client.get("/api/v1/refunds",headers=owner_headers).json()[0]["request_id"],rid)
             approved=client.post(f"/api/v1/refunds/{rid}/decision",headers=approver_headers,json={"approved":True})
             self.assertEqual(approved.status_code,200)
             self.assertEqual(approved.json()["status"],"REFUNDED")
             self.assertEqual(client.get(f"/api/v1/refunds/{rid}",headers=owner_headers).json()["status"],"REFUNDED")
+            events=client.get(f"/api/v1/refunds/{rid}/audit",headers=owner_headers).json()
+            self.assertEqual([event["event"] for event in events],["refund.requested","refund.approval_granted","refund.completed"])
 
 
 if __name__=="__main__": unittest.main()

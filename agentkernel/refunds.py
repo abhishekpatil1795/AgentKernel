@@ -43,9 +43,9 @@ class RefundProvider(Protocol):
 
 
 class RefundService:
-    def __init__(self, dsn: str, provider: RefundProvider, *, schema: str = "public", max_amount: int = 50000, window_days: int = 30, approval_amount: int = 10000):
+    def __init__(self, dsn: str, provider: RefundProvider, *, schema: str = "public", max_amount: int = 50000, window_days: int = 30, approval_amount: int = 10000, daily_limit: int = 100000):
         self.dsn, self.provider, self.schema = dsn, provider, schema
-        self.max_amount, self.window_days, self.approval_amount = max_amount, window_days, approval_amount
+        self.max_amount, self.window_days, self.approval_amount, self.daily_limit = max_amount, window_days, approval_amount, daily_limit
 
     def _tx(self):
         db = connect(self.dsn, autocommit=True, row_factory=dict_row)
@@ -115,6 +115,15 @@ class RefundService:
         status = "PENDING_APPROVAL" if approval else "READY"
         with self._tx() as db:
             with db.transaction():
+                # Serialize policy accounting per tenant so concurrent requests cannot exceed budgets.
+                db.execute("SELECT id FROM tenants WHERE id=%s FOR UPDATE",(tenant_id,))
+                prior=db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s AND request_id=%s FOR UPDATE",(tenant_id,request_id)).fetchone()
+                if prior:
+                    if prior["payment_id"]!=payment_id or prior["amount"]!=amount: raise ValueError("Idempotency key already binds a different refund")
+                    return dict(prior)
+                totals=db.execute("SELECT COALESCE(sum(amount),0) AS daily, COALESCE(sum(amount) FILTER (WHERE payment_id=%s),0) AS payment_total FROM refund_requests WHERE tenant_id=%s AND created_at>=date_trunc('day',now()) AND status NOT IN ('REJECTED','FAILED')",(payment_id,tenant_id)).fetchone()
+                if int(totals["daily"])+amount>self.daily_limit: raise ValueError("Tenant daily refund budget would be exceeded")
+                if int(totals["payment_total"])+amount>payment.amount: raise ValueError("Refund would exceed the remaining payment amount")
                 db.execute("INSERT INTO refund_requests(tenant_id,request_id,payment_id,amount,status,approval_required) VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(tenant_id,request_id) DO NOTHING", (tenant_id, request_id, payment_id, amount, status, approval))
                 rec = db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s AND request_id=%s FOR UPDATE", (tenant_id,request_id)).fetchone()
                 if rec["payment_id"] != payment_id or rec["amount"] != amount:
@@ -135,6 +144,7 @@ class RefundService:
                         db.execute("INSERT INTO refund_audit(tenant_id,request_id,event) VALUES(%s,%s,'refund.approval_rejected')",(tenant_id,request_id))
                         return dict(db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s AND request_id=%s",(tenant_id,request_id)).fetchone())
                     db.execute("UPDATE refund_requests SET status='PROCESSING',approved_by=%s,updated_at=now() WHERE tenant_id=%s AND request_id=%s",(approver_id,tenant_id,request_id))
+                    db.execute("INSERT INTO refund_audit(tenant_id,request_id,event,details) VALUES(%s,%s,'refund.approval_granted',jsonb_build_object('approver_id',%s::text))",(tenant_id,request_id,approver_id))
                 elif rec["status"] not in {"READY","PROCESSING","CHECKING"}: return dict(rec)
         result=self._dispatch(tenant_id,request_id,rec)
         if result is None:
@@ -142,6 +152,7 @@ class RefundService:
         with self._tx() as db:
             if result.outcome==OutcomeState.INDETERMINATE:
                 db.execute("UPDATE refund_requests SET status='CHECKING' WHERE tenant_id=%s AND request_id=%s",(tenant_id,request_id))
+                event="refund.checking"
             elif getattr(result,"outcome",None)==OutcomeState.CONFIRMED:
                 if hasattr(result,"evidence"):
                     ref=result.evidence.get("external_ref")
@@ -149,6 +160,10 @@ class RefundService:
                     timeline=PostgresEffectLedger(self.dsn,schema=self.schema,testing=True).intent_timeline(tenant_id,result.intent_id)
                     ref=(timeline or {}).get("intent",{}).get("external_ref")
                 db.execute("UPDATE refund_requests SET status='REFUNDED',provider_refund_id=%s,updated_at=now() WHERE tenant_id=%s AND request_id=%s",(ref,tenant_id,request_id))
+                db.execute("INSERT INTO refund_audit(tenant_id,request_id,event,details) VALUES(%s,%s,'refund.completed',jsonb_build_object('provider_refund_id',%s::text))",(tenant_id,request_id,ref or ""))
             elif getattr(result,"outcome",None)==OutcomeState.REJECTED_NO_EFFECT:
                 db.execute("UPDATE refund_requests SET status='FAILED',updated_at=now() WHERE tenant_id=%s AND request_id=%s",(tenant_id,request_id))
+                db.execute("INSERT INTO refund_audit(tenant_id,request_id,event) VALUES(%s,%s,'refund.failed')",(tenant_id,request_id))
+            if result.outcome==OutcomeState.INDETERMINATE:
+                db.execute("INSERT INTO refund_audit(tenant_id,request_id,event) VALUES(%s,%s,%s)",(tenant_id,request_id,event))
         with self._tx() as db: return dict(db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s AND request_id=%s",(tenant_id,request_id)).fetchone())
