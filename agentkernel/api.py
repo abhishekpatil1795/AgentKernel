@@ -10,6 +10,7 @@ from collections import defaultdict,deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
+from uuid import UUID,uuid5
 from fastapi import FastAPI, Depends, Header, Request, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, FileResponse,PlainTextResponse
@@ -169,8 +170,9 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         @app.post(prefix+"/refunds",status_code=201)
         def refund_create(data:RefundRequestBody,request:Request,p:Principal=P):
             idempotency_key=request.headers.get("idempotency-key","")
-            if not idempotency_key: raise DomainError(400,"Idempotency-Key header required")
-            try: return refund_service.request(p.tenant_id,data.payment_id,data.amount,idempotency_key)
+            if not idempotency_key or len(idempotency_key)>200: raise DomainError(400,"Idempotency-Key header required (1 to 200 characters)")
+            request_id=str(uuid5(UUID("b716c5e0-4ed9-4c7a-8311-5f2596df1682"),p.tenant_id+":"+idempotency_key))
+            try: return refund_service.request(p.tenant_id,data.payment_id,data.amount,request_id)
             except ValueError as exc: raise DomainError(422,str(exc)) from exc
         @app.get(prefix+"/refunds")
         def refund_list(p:Principal=P):

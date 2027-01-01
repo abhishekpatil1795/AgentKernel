@@ -89,10 +89,14 @@ class RefundPostgresTests(unittest.TestCase):
             self.assertEqual(member.status_code,201)
             approver=client.post("/api/v1/auth/login",json={"organization":"Api Refund Org","username":"approver","password":"approver-password-123"})
             approver_headers={"Authorization":"Bearer "+approver.json()["token"]}
-            requested=client.post("/api/v1/refunds",headers={**owner_headers,"Idempotency-Key":str(uuid.uuid4())},json={"payment_id":"pi_test","amount":20000})
+            idempotency_key="api-refund-request-once"
+            requested=client.post("/api/v1/refunds",headers={**owner_headers,"Idempotency-Key":idempotency_key},json={"payment_id":"pi_test","amount":20000})
             self.assertEqual(requested.status_code,201,requested.text)
             rid=requested.json()["request_id"]
             self.assertEqual(requested.json()["status"],"PENDING_APPROVAL")
+            repeated=client.post("/api/v1/refunds",headers={**owner_headers,"Idempotency-Key":idempotency_key},json={"payment_id":"pi_test","amount":20000})
+            self.assertEqual(repeated.status_code,201,repeated.text)
+            self.assertEqual(repeated.json()["request_id"],rid)
             self.assertEqual(client.get("/api/v1/refunds",headers=owner_headers).json()[0]["request_id"],rid)
             approved=client.post(f"/api/v1/refunds/{rid}/decision",headers=approver_headers,json={"approved":True})
             self.assertEqual(approved.status_code,200)

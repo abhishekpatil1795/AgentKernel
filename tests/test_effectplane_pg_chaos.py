@@ -133,6 +133,18 @@ class EffectPlaneChaosPostgresTests(unittest.TestCase):
         self.assertEqual(len(self.app.state.payments), 1)
         self.assertEqual(self.ledger.get_intent("tenant-a", result.intent_id)["outcome_state"], "CONFIRMED")
 
+    def test_initial_dispatch_has_grace_before_reconciliation_can_fence_it(self):
+        contract = self.contract()
+        self.seed(contract)
+        intent_id = self.ledger.prepare_dispatch(tenant_id="tenant-a", run_id="run", node_id="node", contract=contract,
+            target_resource_id="dispatch-in-flight", canonical_args={"amount": 7}, worker_id="worker-a", fencing_token=1,
+            reserved_amount=7, idempotency_key="dispatch-in-flight-key", idempotency_expires_at=self.clock.now() + timedelta(seconds=60))
+        self.assertIsNone(self.ledger.claim_reconciliation("tenant-a", "reconciler"))
+        self.clock.advance(30)
+        claim = self.ledger.claim_reconciliation("tenant-a", "reconciler")
+        self.assertIsNotNone(claim)
+        self.assertEqual(claim.intent_id, intent_id)
+
     def test_dropped_before_commit_lookup_absence_allows_safe_recovery(self):
         contract = self.contract()
         result = self.start(contract, "dropped", dropped=True)
