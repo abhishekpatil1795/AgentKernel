@@ -76,6 +76,13 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             while q and q[0]<now-60:q.popleft()
             if len(q)>=30:raise DomainError(429,"Too many authentication attempts")
             q.append(now)
+        # The database bucket is the authority across API replicas; the local
+        # deque above remains a cheap per-process guard against hot loops.
+        digest=hashlib.sha256(("auth-rate:"+client).encode()).hexdigest()
+        window=int(time.time()//60)
+        with s.tx() as db:
+            hit=db.execute("INSERT INTO auth_rate_windows(client_digest,window_start,request_count) VALUES(?,?,1) ON CONFLICT(client_digest) DO UPDATE SET window_start=excluded.window_start,request_count=CASE WHEN auth_rate_windows.window_start=excluded.window_start THEN auth_rate_windows.request_count+1 ELSE 1 END RETURNING request_count",(digest,window)).fetchone()
+        if hit["request_count"]>30:raise DomainError(429,"Too many authentication attempts")
 
     @app.middleware("http")
     async def security_headers(request:Request,call_next):
@@ -143,12 +150,24 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         effect_adapter=configured_http_adapter_from_env()
         effect_runtime=WorkflowEffectRuntime(effect_ledger,effect_adapter)
         from .refunds import RefundService
+        from .stripe_webhooks import InvalidStripeSignature,verify_event
         from .refund_fake import FakeStripeTestMode
         from .refund_stripe import StripeTestMode
         stripe_key=os.environ.get("STRIPE_SECRET_KEY","")
         refund_provider=StripeTestMode(stripe_key) if stripe_key.startswith("sk_test_") else FakeStripeTestMode()
         refund_service=RefundService(s.dsn,refund_provider,schema=s.schema,daily_limit=int(os.environ.get("REFUND_DAILY_LIMIT_CENTS","100000")))
         app.state.refund_service=refund_service
+        @app.post(prefix+"/stripe/webhook")
+        async def stripe_webhook(request:Request):
+            secret=os.environ.get("STRIPE_WEBHOOK_SECRET","")
+            if not secret: raise DomainError(503,"Stripe webhook signing secret is not configured")
+            try:
+                event=verify_event(await request.body(),request.headers.get("stripe-signature"),secret)
+            except InvalidStripeSignature as exc:
+                raise DomainError(400,str(exc)) from exc
+            with s.tx() as db:
+                inserted=db.execute("INSERT INTO stripe_webhook_events(event_id,event_type,received_at) VALUES(?,?,?) ON CONFLICT(event_id) DO NOTHING",(event["id"],event["type"],time.time())).rowcount
+            return {"received":True,"duplicate":inserted==0}
         app.state.effectplane_ledger=effect_ledger
         app.state.effectplane_runtime=effect_runtime
         app.include_router(create_effectplane_router(

@@ -1,6 +1,11 @@
 import os
 import unittest
 import uuid
+import hashlib
+import hmac
+import json
+import time
+from unittest.mock import patch
 from psycopg import connect, sql
 from fastapi.testclient import TestClient
 
@@ -119,6 +124,32 @@ class RefundPostgresTests(unittest.TestCase):
                 last=(a if index%2 else b).get("/api/v1/agents",headers=headers)
             self.assertEqual(last.status_code,429)
             self.assertEqual(last.headers.get("retry-after"),"60")
+
+    def test_stripe_webhook_signature_and_duplicate_delivery(self):
+        secret="whsec_local_test_only"
+        payload=json.dumps({"id":"evt_webhook_dedupe_test","type":"refund.created","data":{"object":{"id":"re_test","status":"succeeded"}}},separators=(",",":")).encode()
+        timestamp=int(time.time())
+        digest=hmac.new(secret.encode(),str(timestamp).encode()+b"."+payload,hashlib.sha256).hexdigest()
+        signature=f"t={timestamp},v1={digest}"
+        with patch.dict(os.environ,{"STRIPE_SECRET_KEY":"sk_test_webhook_local","STRIPE_WEBHOOK_SECRET":secret}):
+            app=create_app(self.store,hosted_origin="http://testserver")
+            app.state.refund_service.provider=self.provider
+            with TestClient(app,base_url="http://testserver") as client:
+                bad=client.post("/api/v1/stripe/webhook",content=payload,headers={"Stripe-Signature":signature.replace(digest,"0"*64)})
+                self.assertEqual(bad.status_code,400)
+                first=client.post("/api/v1/stripe/webhook",content=payload,headers={"Stripe-Signature":signature})
+                second=client.post("/api/v1/stripe/webhook",content=payload,headers={"Stripe-Signature":signature})
+        self.assertEqual(first.json(),{"received":True,"duplicate":False})
+        self.assertEqual(second.json(),{"received":True,"duplicate":True})
+
+    def test_authentication_rate_limit_is_shared_by_api_instances(self):
+        app_a=create_app(self.store,hosted_origin="http://testserver")
+        app_b=create_app(self.store,hosted_origin="http://testserver")
+        with TestClient(app_a,base_url="http://testserver") as a, TestClient(app_b,base_url="http://testserver") as b:
+            last=None
+            for index in range(31):
+                last=(a if index%2 else b).post("/api/v1/auth/login",json={"organization":"absent-org","username":"owner","password":"wrong-password-123"})
+            self.assertEqual(last.status_code,429)
 
 
 if __name__=="__main__": unittest.main()

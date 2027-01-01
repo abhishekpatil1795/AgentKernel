@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS api_keys (
 CREATE TABLE IF NOT EXISTS api_key_rate_windows (
  digest TEXT PRIMARY KEY, window_start INTEGER NOT NULL, request_count INTEGER NOT NULL CHECK(request_count>=0)
 );
+CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+ event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, received_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_rate_windows (
+ client_digest TEXT PRIMARY KEY, window_start INTEGER NOT NULL, request_count INTEGER NOT NULL CHECK(request_count>=0)
+);
 CREATE TABLE IF NOT EXISTS agents (
  tenant_id TEXT NOT NULL REFERENCES tenants(id),id TEXT NOT NULL,name TEXT NOT NULL,
  version INTEGER NOT NULL, capabilities TEXT NOT NULL, providers TEXT NOT NULL,

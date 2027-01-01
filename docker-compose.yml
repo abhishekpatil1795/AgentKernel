@@ -19,6 +19,7 @@ services:
       DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
       AGENTKERNEL_EXTERNAL_WORKERS: "true"
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       OIDC_ISSUER: http://localhost:8081/realms/agentkernel
       OIDC_DISCOVERY_URL: http://keycloak:8080/realms/agentkernel/.well-known/openid-configuration
       OIDC_BACKCHANNEL_ORIGIN: http://keycloak:8080/realms/agentkernel
