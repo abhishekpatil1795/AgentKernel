@@ -1,6 +1,7 @@
 """SQLite repository. All correctness-sensitive writes use BEGIN IMMEDIATE."""
 from __future__ import annotations
 import hashlib
+import hmac
 import json
 import os
 import sqlite3
@@ -76,6 +77,29 @@ def row(db: sqlite3.Connection, query: str, params: tuple = ()) -> sqlite3.Row:
 def rows(db: sqlite3.Connection, query: str, params: tuple = ()) -> list[dict]:
     return [dict(r) for r in db.execute(query, params)]
 
+def sign_head(tenant: str, seq: int, digest: str) -> str:
+    key = os.environ.get("AUDIT_SIGNING_KEY", "")
+    if len(key) < 32:
+        raise RuntimeError("AUDIT_SIGNING_KEY must have at least 32 characters")
+    return hmac.digest(key.encode(),canonical([tenant,seq,digest]).encode(),"sha256").hex()
+
+
+def valid_head(db, tenant, seq, digest):
+    head = db.execute("SELECT signature FROM audit_heads WHERE tenant_id=?", (tenant,)).fetchone()
+    if not head:
+        return not seq or not os.getenv("AUDIT_SIGNING_KEY")
+    return bool(os.getenv("AUDIT_SIGNING_KEY")) and hmac.compare_digest(head["signature"],sign_head(tenant,seq,digest))
+
+
+def anchor(db,tenant,seq,prev,digest):
+    if not valid_head(db,tenant,seq-1,prev):
+        raise DomainError(409,"Audit anchor mismatch or missing signing key")
+    if os.getenv("AUDIT_SIGNING_KEY"):
+        db.execute("""INSERT INTO audit_heads(tenant_id,signature) VALUES(?,?)
+            ON CONFLICT(tenant_id) DO UPDATE SET signature=excluded.signature""",
+            (tenant,sign_head(tenant,seq,digest)))
+
+
 def audit(db: sqlite3.Connection, tenant: str, kind: str, run_id: str | None = None, **details: Any) -> None:
     # The Postgres adapter serializes audit appends per tenant without a
     # session-level lock; SQLite already holds BEGIN IMMEDIATE at this point.
@@ -85,9 +109,11 @@ def audit(db: sqlite3.Connection, tenant: str, kind: str, run_id: str | None = N
     seq, prev = (previous["seq"]+1,previous["hash"]) if previous else (1,"0"*64)
     timestamp = time.time()
     digest = hash_({"tenant_id":tenant,"seq":seq,"kind":kind,"time":timestamp,"run_id":run_id,"details":details,"prev_hash":prev})
+    anchor(db,tenant,seq,prev,digest)
     db.execute("INSERT INTO audit VALUES (?,?,?,?,?,?,?,?)",(tenant,seq,kind,timestamp,run_id,canonical(details),prev,digest))
 
 def verify_audit(db: sqlite3.Connection, tenant: str) -> bool:
+    i = 0
     prev = "0"*64
     for i,r in enumerate(db.execute("SELECT * FROM audit WHERE tenant_id=? ORDER BY seq",(tenant,)),1):
         try:
@@ -97,4 +123,4 @@ def verify_audit(db: sqlite3.Connection, tenant: str) -> bool:
         if r["seq"] != i or r["prev_hash"] != prev or r["hash"] != expected:
             return False
         prev = r["hash"]
-    return True
+    return valid_head(db,tenant,i,prev)

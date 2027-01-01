@@ -67,6 +67,16 @@ class KernelTests(unittest.TestCase):
         h.update(kwargs.pop("headers", {}))
         return self.expect(self.client.request(method, API + path, headers=h, **kwargs), status)
 
+    def test_anchor_verification(self):
+        from unittest.mock import patch
+        from agentkernel.store import verify_audit
+        with patch.dict("os.environ", AUDIT_SIGNING_KEY="test-only"*5):
+            tenant=self.register("Signed org")["tenant_id"]
+            with self.store.tx() as db:
+                self.assertTrue(verify_audit(db,tenant))
+                db.execute("UPDATE audit_heads SET signature=? WHERE tenant_id=?",("0"*64,tenant))
+                self.assertFalse(verify_audit(db,tenant))
+
     def test_renewal_fenced(self):
         from agentkernel.kernel import renew_lease
         from dataclasses import replace

@@ -114,3 +114,7 @@ CREATE TABLE IF NOT EXISTS invitations (
  username TEXT NOT NULL, digest TEXT UNIQUE, expires_at DOUBLE PRECISION NOT NULL,
  UNIQUE(tenant_id,username)
 );
+
+CREATE TABLE IF NOT EXISTS audit_heads (
+ tenant_id TEXT PRIMARY KEY REFERENCES tenants(id), signature TEXT NOT NULL
+);

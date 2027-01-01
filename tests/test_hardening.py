@@ -26,3 +26,10 @@ class HardeningTests(unittest.TestCase):
     def test_lease_heartbeat(self):
         from agentkernel.kernel import renew_lease
         self.assertTrue(callable(renew_lease))
+    def test_signed_head(self):
+        with patch.dict("os.environ", AUDIT_SIGNING_KEY="test-only"*5):
+            first = store.sign_head("tenant", 1, "hash")
+            self.assertTrue(first)
+            self.assertNotEqual(first,store.sign_head("tenant",2,"hash"))
+            self.assertNotEqual(first,store.sign_head("other",1,"hash"))
+

@@ -570,5 +570,8 @@ class PostgresEffectLedger:
         seq, prev = (previous["seq"] + 1, previous["hash"]) if previous else (1, "0" * 64)
         timestamp = self.clock.now().timestamp()
         digest = hash_({"tenant_id": tenant_id, "seq": seq, "kind": kind, "time": timestamp, "run_id": run_id, "details": details, "prev_hash": prev})
+        from ..store import anchor
+        from ..postgres import Connection
+        anchor(Connection(db),tenant_id,seq,prev,digest)
         db.execute("INSERT INTO audit(tenant_id,seq,kind,time,run_id,details,prev_hash,hash) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", (tenant_id, seq, kind, timestamp, run_id, canonical(details), prev, digest))
         return f"{tenant_id}:{seq}:{digest}"
