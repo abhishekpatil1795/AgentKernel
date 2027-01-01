@@ -13,14 +13,14 @@
       "missing_effects": 0,
       "duplicate_effects": 0,
       "reconciliations": 0,
-      "p95_wall_seconds": 0.008755
+      "p95_wall_seconds": 0.008909
     },
     "effectplane": {
       "confirmed": 100,
       "missing_effects": 0,
       "duplicate_effects": 0,
       "reconciliations": 69,
-      "p95_wall_seconds": 0.186246
+      "p95_wall_seconds": 0.197223
     }
   },
   "transport": "in-process ASGI chaos API; PostgreSQL temporary schema",

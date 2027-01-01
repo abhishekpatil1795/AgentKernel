@@ -92,7 +92,7 @@ python -m unittest discover -s tests -p "test_effectplane*.py" -v
 python -m unittest discover -s tests -p "test_postgres.py" -v
 ```
 
-The seeded benchmark compares naive retries, database lease fencing alone, and EffectPlane under modeled faults. It is a deterministic simulation, not a provider or throughput measurement. Its recorded results are in [benchmark_results.json](benchmarks/benchmark_results.json) and [benchmark_summary.md](benchmarks/benchmark_summary.md).
+The PostgreSQL benchmark drives EffectPlane and stable-key simple retry code against the same local flaky ASGI server. The latest 100-run result confirmed all 100 effects with zero missing or duplicate effects for both strategies; EffectPlane reconciled 69 outcomes and had a higher local p95 (197 ms versus 9 ms). That result does not show a correctness advantage over this simple retry baseline or establish provider throughput. The separate chaos tests cover expired idempotency horizons and stale-worker fences. Results are in [benchmark_results.json](benchmarks/benchmark_results.json) and [benchmark_summary.md](benchmarks/benchmark_summary.md).
 
 ## Project map
 

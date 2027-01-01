@@ -15,12 +15,12 @@ All amounts are integer minor currency units. Configure your business values bef
 ## API sequence
 
 1. Authenticate through `/api/v1/auth/login` and retain the returned bearer token securely.
-2. Create a request with a UUID `Idempotency-Key`:
+2. Create a request with a stable `Idempotency-Key` (up to 200 characters):
 
    ```http
    POST /api/v1/refunds
    Authorization: Bearer <token>
-   Idempotency-Key: <stable-uuid-for-this-request>
+   Idempotency-Key: order-123-refund-1
    Content-Type: application/json
 
    {"payment_id":"pi_<test-payment-id>","amount":5000}
@@ -30,7 +30,7 @@ All amounts are integer minor currency units. Configure your business values bef
 4. An approver posts `{"approved":true}` or `false` to `/api/v1/refunds/{request_id}/decision`.
 5. Poll the status endpoint. `CHECKING` means the outcome is uncertain; the reconciler looks up the EffectPlane intent before another dispatch. Inspect `/api/v1/refunds/{request_id}/audit` for request, decision, uncertain and terminal events.
 
-The same key must be reused after a client timeout. A changed payment or amount with the same key is rejected. Never send a live Stripe key to this deployment.
+The API derives a tenant-scoped request UUID from the key. Reuse the same key after a client timeout. A changed payment or amount with the same key is rejected. Never send a live Stripe key to this deployment.
 
 ## Model worker configuration
 
