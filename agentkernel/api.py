@@ -19,14 +19,18 @@ from .auth import Principal,add_member,login,logout,owner,register,resolve
 from .contracts import Agent,Budget,Credentials,Member,Policy,RunRequest,Workflow
 from .kernel import create_agent,create_workflow,submit,detail,public_run,decoded,set_policy,cancel,decide
 from .store import Store,DomainError,row,rows,audit,verify_audit
+from .refunds import RefundRequestBody,RefundDecisionBody
 
 def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     s=store or Store()
     effect_runtime=None
     effect_adapter=None
+    refund_service=None
     @asynccontextmanager
     async def lifespan(_):
         s.initialize()
+        if refund_service is not None:
+            refund_service.initialize()
         if not hosted_origin:
             yield
             return
@@ -120,6 +124,13 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         effect_ledger=PostgresEffectLedger(s.dsn,schema=s.schema,testing=s.testing)
         effect_adapter=configured_http_adapter_from_env()
         effect_runtime=WorkflowEffectRuntime(effect_ledger,effect_adapter)
+        from .refunds import RefundService
+        from .refund_fake import FakeStripeTestMode
+        from .refund_stripe import StripeTestMode
+        stripe_key=os.environ.get("STRIPE_SECRET_KEY","")
+        refund_provider=StripeTestMode(stripe_key) if stripe_key.startswith("sk_test_") else FakeStripeTestMode()
+        refund_service=RefundService(s.dsn,refund_provider,schema=s.schema)
+        app.state.refund_service=refund_service
         app.state.effectplane_ledger=effect_ledger
         app.state.effectplane_runtime=effect_runtime
         app.include_router(create_effectplane_router(
@@ -128,6 +139,23 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             webhook_secret=os.environ.get("EFFECTPLANE_WEBHOOK_SECRET").encode() if os.environ.get("EFFECTPLANE_WEBHOOK_SECRET") else None,
             reconciler=effect_runtime.reconciler(),
         ))
+        @app.post(prefix+"/refunds",status_code=201)
+        def refund_create(data:RefundRequestBody,request:Request,p:Principal=P):
+            idempotency_key=request.headers.get("idempotency-key","")
+            if not idempotency_key: raise DomainError(400,"Idempotency-Key header required")
+            try: return refund_service.request(p.tenant_id,data.payment_id,data.amount,idempotency_key)
+            except ValueError as exc: raise DomainError(422,str(exc)) from exc
+        @app.get(prefix+"/refunds/{request_id}")
+        def refund_status(request_id:str,p:Principal=P):
+            with refund_service._tx() as db:
+                item=db.execute("SELECT * FROM refund_requests WHERE tenant_id=%s AND request_id=%s",(p.tenant_id,request_id)).fetchone()
+                if not item: raise DomainError(404,"Refund request not found")
+                return dict(item)
+        @app.post(prefix+"/refunds/{request_id}/decision")
+        def refund_decision(request_id:str,data:RefundDecisionBody,p:Principal=P):
+            if p.role!="approver": raise DomainError(403,"Approver role required")
+            try: return refund_service.approve_and_refund(p.tenant_id,request_id,p.user_id,approved=data.approved)
+            except KeyError as exc: raise DomainError(404,"Refund request not found") from exc
     @app.post(prefix+"/auth/register",status_code=201)
     def register_route(data:Credentials,request:Request):
         return register(s,data.organization,data.username,data.password)

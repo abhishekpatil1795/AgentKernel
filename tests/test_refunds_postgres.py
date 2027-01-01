@@ -1,0 +1,89 @@
+import os
+import unittest
+import uuid
+from psycopg import connect, sql
+from fastapi.testclient import TestClient
+
+from agentkernel.refunds import RefundService
+from agentkernel.refund_fake import FakeStripeTestMode
+from agentkernel.postgres import PostgresStore
+from agentkernel.api import create_app
+from agentkernel.effectplane.ledger import PostgresEffectLedger
+
+
+@unittest.skipUnless(os.getenv("AGENTKERNEL_TEST_POSTGRES"), "Disposable Postgres DSN not configured")
+class RefundPostgresTests(unittest.TestCase):
+    def setUp(self):
+        self.dsn=os.environ["AGENTKERNEL_TEST_POSTGRES"]
+        self.schema="refund_test_"+uuid.uuid4().hex
+        with connect(self.dsn,autocommit=True) as db: db.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.schema)))
+        self.store=PostgresStore(self.dsn,schema=self.schema,testing=True); self.store.initialize()
+        with connect(self.dsn,autocommit=True) as db:
+            db.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(self.schema)))
+            db.execute("INSERT INTO tenants(id,name) VALUES('tenant-a','Tenant A')")
+            db.execute("INSERT INTO users(tenant_id,id,username,password,role) VALUES('tenant-a','owner-a','owner','x','owner'),('tenant-a','approver-a','approver','x','approver')")
+        self.provider=FakeStripeTestMode(); self.provider.add_payment("pi_test",50000)
+        self.service=RefundService(self.dsn,self.provider,schema=self.schema,max_amount=50000,approval_amount=10000)
+        self.service.initialize()
+        self.addCleanup(self.drop)
+
+    def drop(self):
+        with connect(self.dsn,autocommit=True) as db: db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(self.schema)))
+
+    def request(self,amount=5000,key=None): return self.service.request("tenant-a","pi_test",amount,key or str(uuid.uuid4()))
+
+    def test_success_approval_path_refunds_and_audits(self):
+        req=self.request(20000); self.assertEqual(req["status"],"PENDING_APPROVAL")
+        done=self.service.approve_and_refund("tenant-a",str(req["request_id"]),"approver",approved=True)
+        self.assertEqual(done["status"],"REFUNDED"); self.assertTrue(done["provider_refund_id"])
+        timeline=PostgresEffectLedger(self.dsn,schema=self.schema,testing=True).list_intents("tenant-a")
+        intent=next(item for item in timeline if item["run_id"]==str(req["request_id"]))
+        self.assertEqual(intent["outcome_state"],"CONFIRMED")
+
+    def test_rejected_approval_has_no_refund(self):
+        req=self.request(20000); done=self.service.approve_and_refund("tenant-a",str(req["request_id"]),"approver",approved=False)
+        self.assertEqual(done["status"],"REJECTED"); self.assertEqual(len(self.provider.refunds),0)
+
+    def test_amount_over_limit_rejected(self):
+        with self.assertRaises(ValueError): self.request(50001)
+
+    def test_same_request_twice_is_idempotent(self):
+        key=str(uuid.uuid4()); first=self.request(5000,key); second=self.request(5000,key)
+        self.assertEqual(first["request_id"],second["request_id"])
+        result=self.service.approve_and_refund("tenant-a",key,"owner",approved=True)
+        again=self.service.approve_and_refund("tenant-a",key,"owner",approved=True)
+        self.assertEqual(result["provider_refund_id"],again["provider_refund_id"]); self.assertEqual(len(self.provider.refunds),1)
+
+    def test_timeout_after_acceptance_retries_without_duplicate(self):
+        req=self.request(5000); key=str(req["request_id"]); self.provider.timeout_after_accept=True
+        checking=self.service.approve_and_refund("tenant-a",key,"owner",approved=True)
+        self.assertEqual(checking["status"],"CHECKING")
+        with connect(self.dsn,autocommit=True) as db:
+            db.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(self.schema)))
+            db.execute("UPDATE effect_intents SET next_reconcile_at=now() WHERE tenant_id='tenant-a' AND run_id=%s",(key,))
+        done=self.service.approve_and_refund("tenant-a",key,"owner",approved=True)
+        self.assertEqual(done["status"],"REFUNDED"); self.assertEqual(len(self.provider.refunds),1)
+
+    def test_authenticated_api_request_approval_and_status(self):
+        app=create_app(self.store,hosted_origin="http://testserver")
+        with TestClient(app,base_url="http://testserver") as client:
+            service=app.state.refund_service
+            service.provider=self.provider
+            owner=client.post("/api/v1/auth/register",json={"organization":"Api Refund Org","username":"owner","password":"owner-password-123"})
+            self.assertEqual(owner.status_code,201)
+            owner_headers={"Authorization":"Bearer "+owner.json()["token"]}
+            member=client.post("/api/v1/members",headers=owner_headers,json={"username":"approver","password":"approver-password-123"})
+            self.assertEqual(member.status_code,201)
+            approver=client.post("/api/v1/auth/login",json={"organization":"Api Refund Org","username":"approver","password":"approver-password-123"})
+            approver_headers={"Authorization":"Bearer "+approver.json()["token"]}
+            requested=client.post("/api/v1/refunds",headers={**owner_headers,"Idempotency-Key":str(uuid.uuid4())},json={"payment_id":"pi_test","amount":20000})
+            self.assertEqual(requested.status_code,201,requested.text)
+            rid=requested.json()["request_id"]
+            self.assertEqual(requested.json()["status"],"PENDING_APPROVAL")
+            approved=client.post(f"/api/v1/refunds/{rid}/decision",headers=approver_headers,json={"approved":True})
+            self.assertEqual(approved.status_code,200)
+            self.assertEqual(approved.json()["status"],"REFUNDED")
+            self.assertEqual(client.get(f"/api/v1/refunds/{rid}",headers=owner_headers).json()["status"],"REFUNDED")
+
+
+if __name__=="__main__": unittest.main()
