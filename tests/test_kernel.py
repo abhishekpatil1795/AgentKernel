@@ -128,8 +128,10 @@ class KernelTests(unittest.TestCase):
     def test_api_key_rate_limit_is_scoped_to_key(self):
         created=self.request("POST","/api-keys",status=201,json={"name":"limited","scopes":["read"],"ttl_seconds":3600})
         headers={"Authorization":"Bearer "+created["token"]}
-        for _ in range(120):
-            self.expect(self.client.get(f"{API}/dashboard",headers=headers))
+        second_app=self.enterContext(TestClient(create_app(self.store)))
+        for index in range(120):
+            client=self.client if index%2 else second_app
+            self.expect(client.get(f"{API}/dashboard",headers=headers))
         limited=self.client.get(f"{API}/dashboard",headers=headers)
         self.assertEqual(limited.status_code,429)
         self.assertEqual(limited.headers.get("retry-after"),"60")

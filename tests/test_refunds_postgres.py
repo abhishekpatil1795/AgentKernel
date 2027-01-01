@@ -105,5 +105,20 @@ class RefundPostgresTests(unittest.TestCase):
             events=client.get(f"/api/v1/refunds/{rid}/audit",headers=owner_headers).json()
             self.assertEqual([event["event"] for event in events],["refund.requested","refund.approval_granted","refund.completed"])
 
+    def test_api_key_limit_is_shared_by_api_instances(self):
+        app_a=create_app(self.store,hosted_origin="http://testserver")
+        app_b=create_app(self.store,hosted_origin="http://testserver")
+        with TestClient(app_a,base_url="http://testserver") as a, TestClient(app_b,base_url="http://testserver") as b:
+            auth=a.post("/api/v1/auth/register",json={"organization":"Rate Limit Org","username":"owner","password":"owner-password-123"})
+            self.assertEqual(auth.status_code,201)
+            key=a.post("/api/v1/api-keys",headers={"Authorization":"Bearer "+auth.json()["token"]},json={"name":"shared-limit","scopes":["read"],"ttl_seconds":3600})
+            self.assertEqual(key.status_code,201)
+            headers={"Authorization":"Bearer "+key.json()["token"]}
+            last=None
+            for index in range(121):
+                last=(a if index%2 else b).get("/api/v1/agents",headers=headers)
+            self.assertEqual(last.status_code,429)
+            self.assertEqual(last.headers.get("retry-after"),"60")
+
 
 if __name__=="__main__": unittest.main()

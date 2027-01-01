@@ -13,3 +13,5 @@ docker compose exec backup rm /backups/manual.dump
 ```
 
 Prometheus scrapes `/metrics`; the local alert rule notifies Alertmanager when the API target is unavailable, and Alertmanager posts a short alert-name summary to the loopback API log. This is a developer stack, not a production hardening or backup-retention recommendation.
+
+API-key requests are counted in PostgreSQL by minute, so separate API instances share the 120-request limit. Each API key's bucket stores only its SHA-256 digest, the active minute, and a count. This is a per-key limit, not a general abuse or DDoS control.

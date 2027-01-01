@@ -124,21 +124,11 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         token=authorization[7:]
         p=resolve(s,token)
         if p.api_key:
-            # Keep API key budgets independent from interactive login limits.
-            # The key itself is never retained in the limiter map.
             digest=hashlib.sha256(token.encode()).hexdigest()
-            now=time.monotonic()
-            with limiter_lock:
-                limiter_key="api:"+digest
-                if limiter_key not in attempts and len(attempts)>=1000:
-                    for key in list(attempts):
-                        if not attempts[key] or attempts[key][-1]<now-60:
-                            del attempts[key]
-                    if len(attempts)>=1000: raise DomainError(429,"API key rate limit")
-                q=attempts[limiter_key]
-                while q and q[0]<now-60:q.popleft()
-                if len(q)>=120: raise DomainError(429,"API key rate limit")
-                q.append(now)
+            window=int(time.time()//60)
+            with s.tx() as db:
+                hit=db.execute("INSERT INTO api_key_rate_windows(digest,window_start,request_count) VALUES(?,?,1) ON CONFLICT(digest) DO UPDATE SET window_start=excluded.window_start,request_count=CASE WHEN api_key_rate_windows.window_start=excluded.window_start THEN api_key_rate_windows.request_count+1 ELSE 1 END RETURNING request_count",(digest,window)).fetchone()
+            if hit["request_count"]>120: raise DomainError(429,"API key rate limit")
             path=request.url.path.removeprefix(prefix)
             required="approvals:decide" if path.endswith("/decision") else ("read" if request.method=="GET" else "write")
             if required not in p.scopes: raise DomainError(403,"API key scope does not allow this operation")

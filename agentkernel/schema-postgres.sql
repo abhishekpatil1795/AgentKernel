@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS api_keys (
  expires_at DOUBLE PRECISION NOT NULL, revoked_at DOUBLE PRECISION,
  FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
 );
+CREATE TABLE IF NOT EXISTS api_key_rate_windows (
+ digest TEXT PRIMARY KEY, window_start BIGINT NOT NULL, request_count INTEGER NOT NULL CHECK(request_count>=0)
+);
 CREATE TABLE IF NOT EXISTS agents (
  tenant_id TEXT NOT NULL REFERENCES tenants(id),id TEXT NOT NULL,name TEXT NOT NULL,
  version INTEGER NOT NULL, capabilities TEXT NOT NULL, providers TEXT NOT NULL,
