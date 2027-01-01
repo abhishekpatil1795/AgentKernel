@@ -114,9 +114,19 @@ def refresh(db,t:str,rid:str)->None:
     if status=="COMPLETED": audit(db,t,"run.completed",rid)
 
 def stop_run(db,t:str,rid:str,status:str,reason:str,failed_key:str|None=None)->None:
+    if hasattr(db, "db"):
+        db.execute("SELECT id FROM runs WHERE tenant_id=? AND id=? FOR UPDATE", (t,rid))
+        pending = db.execute("""SELECT 1 FROM effect_intents WHERE tenant_id=? AND run_id=?
+            AND outcome_state IN ('INDETERMINATE','PARTIAL_OR_CONFLICT') LIMIT 1""", (t,rid)).fetchone()
+        if pending and status == "CANCELLED":
+            raise DomainError(409, "Reconcile outstanding effects before cancellation")
     r=row(db,"SELECT status FROM runs WHERE tenant_id=? AND id=?",(t,rid))
     if r["status"] in TERMINAL: return
     for st in db.execute("SELECT * FROM steps WHERE tenant_id=? AND run_id=? AND status NOT IN ('COMPLETED','FAILED','CANCELLED')",(t,rid)).fetchall():
+        if hasattr(db, "db") and db.execute("""SELECT 1 FROM effect_intents WHERE tenant_id=?
+                AND run_id=? AND node_id=? AND outcome_state IN ('INDETERMINATE','PARTIAL_OR_CONFLICT')""",
+                (t,rid,st["key"])).fetchone():
+            continue
         release(db,st)
         new="FAILED" if st["key"]==failed_key else "CANCELLED"
         db.execute("UPDATE steps SET status=?,error=?,fence=fence+1,lease_until=NULL,worker_id=NULL WHERE tenant_id=? AND run_id=? AND key=?",(new,reason,t,rid,st["key"]))

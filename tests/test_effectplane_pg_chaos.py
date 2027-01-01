@@ -123,6 +123,16 @@ class EffectPlaneChaosPostgresTests(unittest.TestCase):
     def reconciler(self, contract):
         return EffectReconciler(self.ledger, ContractRegistry([contract]), self.adapter)
 
+    def test_harden_cancel_pending(self):
+        from agentkernel.kernel import cancel
+        from agentkernel.auth import Principal
+        from agentkernel.store import DomainError
+        self.start(self.contract(),"pending",lost=True)
+        with self.assertRaises(DomainError):
+            cancel(self.store,Principal("tenant-a","owner","owner"),"run")
+        with self.store.read() as db:
+            self.assertEqual(db.execute("SELECT reserved FROM tenants WHERE id='tenant-a'").fetchone()[0],7)
+
     def test_harden_missing_adapter(self):
         from agentkernel.effectplane.runtime import BlockedAdapter
         contract = self.contract(lookup=False)
