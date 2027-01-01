@@ -300,7 +300,7 @@ def create_app(
             raw = await request.body()
             try:
                 tenant = json.loads(raw)["data"]["object"]["metadata"]["agentkernel_tenant"]
-                secret = json.loads(os.getenv("STRIPE_WEBHOOK_SECRETS", "{}"))[tenant]
+                secret = json.loads(os.getenv("STRIPE_WEBHOOK_SECRETS") or "{}")[tenant]
                 event = verify_event(raw, request.headers.get("stripe-signature"), secret)
             except (KeyError, ValueError, TypeError, AttributeError) as exc:
                 raise DomainError(401, "Invalid Stripe webhook authentication") from exc
@@ -338,7 +338,7 @@ def create_app(
             create_effectplane_router(
                 effect_ledger,
                 principal,
-                webhook_secrets=json.loads(os.getenv("EFFECTPLANE_WEBHOOK_SECRETS", "{}")),
+                webhook_secrets=json.loads(os.getenv("EFFECTPLANE_WEBHOOK_SECRETS") or "{}"),
                 reconciler=effect_runtime.reconciler(),
             )
         )

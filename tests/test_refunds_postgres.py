@@ -36,6 +36,12 @@ class RefundPostgresTests(unittest.TestCase):
 
     def request(self,amount=5000,key=None): return self.service.request("tenant-a","pi_test",amount,key or str(uuid.uuid4()))
 
+    def test_empty_compose_webhook_settings(self):
+        with patch.dict(os.environ, EFFECTPLANE_WEBHOOK_SECRETS=""):
+            app=create_app(self.store,hosted_origin="http://testserver")
+            with TestClient(app) as client:
+                self.assertEqual(client.post("/api/v1/effectplane/webhooks",json={}).status_code,401)
+
     def test_only_requested_intent_is_claimed(self):
         ids = []
         for _ in range(2):
