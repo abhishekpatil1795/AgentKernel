@@ -44,3 +44,8 @@ class HardeningTests(unittest.TestCase):
         self.assertFalse(oidc.browser_matches("a", "b"))
         self.assertTrue(oidc.browser_matches("a", "a"))
 
+
+    def test_provider_lease_floor(self):
+        with patch.object(worker,"claim",return_value=None) as claim:
+            worker.work(Mock(),"worker",10,0.1,once=True,effect_runtime=Mock())
+            self.assertGreater(claim.call_args.args[2],120)

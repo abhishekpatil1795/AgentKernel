@@ -39,6 +39,9 @@ def heartbeat(store, task, lease):
         thread.join(timeout=2)
 
 
+PROVIDER_LEASE = 150
+
+
 def work(
     store: Store,
     worker_id: str,
@@ -62,7 +65,7 @@ def work(
             if refund_service is not None:
                 refund_service.run_pending(reconcile=False)
             if effect_runtime is not None:
-                lease = max(60, lease)
+                lease = max(PROVIDER_LEASE, lease)
             c = claim(store, worker_id, lease)
             if c:
                 print(
@@ -108,7 +111,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--db", default=None)
     p.add_argument("--id", default=None)
-    p.add_argument("--lease", type=float, default=60)
+    p.add_argument("--lease", type=float, default=PROVIDER_LEASE)
     p.add_argument("--poll", type=float, default=0.2)
     p.add_argument(
         "--delay",
