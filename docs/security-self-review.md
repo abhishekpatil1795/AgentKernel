@@ -26,6 +26,9 @@ outside review, penetration test, certification, or production security claim.
   previously exercised by `npm run test:oidc`.
 - `.env` is ignored by Git (`git check-ignore .env` returned `.env`). No secret
   values were recorded in this document or added to tracked files.
+- The Python advisory scan found advisories affecting pinned `PyJWT 2.10.1`.
+  The pin is now `PyJWT 2.15.0`; the final scan of both requirements files
+  reported no known vulnerabilities.
 - Compose binds API and observability ports to loopback. The PostgreSQL service
   is not published to the host. These are local Compose settings, not a review
   of a hosted network perimeter.
@@ -58,7 +61,12 @@ Ran 107 tests in 100.287s
 OK
 npm.cmd audit --audit-level=moderate
 found 0 vulnerabilities
+python -m pip_audit -r requirements.txt -r requirements-cloud.txt
+No known vulnerabilities found
 ```
+
+After the `PyJWT 2.15.0` pin was installed into the temporary test environment,
+`python -m unittest discover -s tests` also passed all 107 tests in 98.810s.
 
 The Stripe CLI verification used a test-mode key only. `stripe trigger
 refund.created` succeeded, the local listener forwarded the signed event, and
@@ -70,6 +78,7 @@ Release recommendation: continue local/pilot preparation only. Production
 customer onboarding still requires the listed operational controls, legal
 review, and an outside security review.
 
-The npm advisory scan covers only the locked JavaScript dependency tree. A
-Python advisory scanner was not installed, so Python package advisories were
-not assessed by an automated tool in this run.
+`pip-audit` was installed in a temporary environment under the system temp
+directory; it is not an application dependency. The final scan covers the
+pinned runtime requirements. As with all advisory scans, zero findings does
+not establish absence of vulnerabilities or replace review of reachable code.

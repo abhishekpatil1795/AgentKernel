@@ -20,3 +20,12 @@ still decided by the EffectPlane result and reconciliation path.
 
 Stripe CLI and event fixtures use the test account only. CLI verification also
 requires network access to Stripe and a valid test account key.
+
+## Current local test session
+
+On 2027-01-01, the CLI listener was started in test mode and its generated
+signing secret was saved only in the ignored local `.env`; the API was recreated
+with that value. `stripe trigger refund.created` then succeeded and PostgreSQL
+recorded the event. Keep the local listener running for that generated secret to
+remain useful. Restarting the listener may create a new secret; update `.env`
+and recreate the API again. No webhook secret is committed or printed.
