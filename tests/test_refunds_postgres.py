@@ -36,6 +36,24 @@ class RefundPostgresTests(unittest.TestCase):
 
     def request(self,amount=5000,key=None): return self.service.request("tenant-a","pi_test",amount,key or str(uuid.uuid4()))
 
+    def test_harden_negative_decision_never_sends(self):
+        for state in ("READY", "PROCESSING", "CHECKING", "PENDING_APPROVAL", "REJECTED", "FAILED", "REFUNDED", "ESCALATED"):
+            key = str(self.request(50)["request_id"])
+            with self.service._tx() as db:
+                db.execute("UPDATE refund_requests SET status=%s WHERE request_id=%s", (state,key))
+            with patch.object(self.service, "process") as process:
+                self.service.approve_and_refund("tenant-a",key,"approver-a",approved=False)
+                process.assert_not_called()
+        self.assertFalse(self.provider.refunds)
+
+    def test_harden_cumulative(self):
+        first = self.request(8000)
+        with self.service._tx() as db:
+            db.execute("UPDATE refund_requests SET created_at=now()-interval '2 days' WHERE request_id=%s", (first["request_id"],))
+        self.assertEqual(self.request(2001)["status"], "PENDING_APPROVAL")
+        with self.assertRaisesRegex(ValueError,"remaining payment"):
+            self.request(41000)
+
     def test_success_approval_path_refunds_and_audits(self):
         req=self.request(20000); self.assertEqual(req["status"],"PENDING_APPROVAL")
         done=self.service.approve_and_refund("tenant-a",str(req["request_id"]),"approver-a",approved=True)

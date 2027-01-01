@@ -188,6 +188,10 @@ class RefundService:
                 raise ValueError("Tenant daily refund budget would be exceeded")
             if totals["payment_total"] + amount > payment.amount:
                 raise ValueError("Refund would exceed the remaining payment amount")
+            if totals["payment_total"] + amount > self.approval_amount:
+                approval = True
+                if not reason:
+                    status = "PENDING_APPROVAL"
             rec = db.execute("""INSERT INTO refund_requests
                 (tenant_id,request_id,payment_id,amount,status,approval_required,provider_binding,reason)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
