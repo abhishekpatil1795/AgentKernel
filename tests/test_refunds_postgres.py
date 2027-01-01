@@ -96,6 +96,7 @@ class RefundPostgresTests(unittest.TestCase):
 
     def test_harden_negative_decision_never_sends(self):
         for state in (
+            "ASSESSING",
             "READY",
             "PROCESSING",
             "CHECKING",

@@ -76,6 +76,20 @@ class KernelTests(unittest.TestCase):
         self.request("GET","/approvals",old,403)
         self.member("Acme")
 
+    def test_shared_account_window(self):
+        from unittest.mock import patch
+        from agentkernel.store import DomainError
+        from hashlib import sha256
+        account = json.dumps(["acme", "owner"])
+        digest = sha256(("account:" + account).encode()).hexdigest()
+        with self.store.tx() as db:
+            for _ in range(30):
+                db.execute("INSERT INTO rate_limit_events VALUES(?,?)", (digest, time.time()))
+        with patch("agentkernel.api.login",side_effect=DomainError(401,"Invalid credentials")) as login:
+            self.expect(self.client.post(API+"/auth/login",json={
+                "organization":"ACME","username":"Owner","password":PASSWORD}),429)
+            login.assert_not_called()
+
     def test_cookie_requires_browser_session(self):
         key = self.request("POST","/api-keys",status=201,json={"name":"reader","scopes":["read"]})
         self.client.cookies.set("ak_session",key["token"])
