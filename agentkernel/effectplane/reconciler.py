@@ -53,6 +53,11 @@ class EffectReconciler:
             return None
         contract = self._contract(tenant_id, claim.contract_id, claim.contract_version)
         adapter = self.adapter
+        if claim.contract_id == "agentkernel-refund":
+            from ..refunds import RefundAdapter
+            if not isinstance(adapter, RefundAdapter) or run_id != claim.run_id:
+                self._escalate(claim, "REFUND_ADAPTER_REQUIRED", {})
+                return ReconcileResult(claim.intent_id, "escalated", None, claim.fencing_token)
         if contract.effect_class.value == "LOCAL_TX":
             from .runtime import LocalTxAdapter
             adapter = LocalTxAdapter()
@@ -99,11 +104,11 @@ class EffectReconciler:
                 idempotency_key=claim.idempotency_key,
                 if_match=claim.precondition_etag,
             )
-        except NotDispatchedError as exc:
-            self._record_outcome(claim, OutcomeState.REJECTED_NO_EFFECT, "TRANSPORT_ERROR", {"blocked_before_send": True, "reason": str(exc)[:300]})
-            return ReconcileResult(claim.intent_id, "recorded", OutcomeState.REJECTED_NO_EFFECT, claim.fencing_token)
+        except NotDispatchedError:
+            self._escalate(claim, "RETRY_ROUTE_UNAVAILABLE", {"handler": claim.operation_handler})
+            return ReconcileResult(claim.intent_id, "escalated", None, claim.fencing_token)
         except httpx.TransportError as exc:
-            outcome = classify_transport_error(exc)
+            outcome = OutcomeState.INDETERMINATE
             evidence = {"transport_error": type(exc).__name__, "message": str(exc)[:300]}
             if outcome == OutcomeState.INDETERMINATE:
                 self._reschedule(claim, "RETRY_TRANSPORT_INDETERMINATE", evidence)

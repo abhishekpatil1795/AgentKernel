@@ -123,6 +123,15 @@ class EffectPlaneChaosPostgresTests(unittest.TestCase):
     def reconciler(self, contract):
         return EffectReconciler(self.ledger, ContractRegistry([contract]), self.adapter)
 
+    def test_harden_missing_adapter(self):
+        from agentkernel.effectplane.runtime import BlockedAdapter
+        contract = self.contract(lookup=False)
+        result = self.start(contract,"no-route",lost=True)
+        self.clock.advance(3)
+        recovery = EffectReconciler(self.ledger, ContractRegistry([contract]), BlockedAdapter())
+        self.assertEqual(recovery.reconcile_once("tenant-a","recovery").action,"escalated")
+        self.assertEqual(self.ledger.get_intent("tenant-a",result.intent_id)["outcome_state"],"INDETERMINATE")
+
     def test_lost_response_after_commit_uses_lookup_without_duplicate(self):
         contract = self.contract()
         result = self.start(contract, "lost", lost=True)
