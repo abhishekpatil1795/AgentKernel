@@ -13,11 +13,11 @@ from uuid import uuid4
 from uuid import UUID,uuid5
 from fastapi import FastAPI, Depends, Header, Request, HTTPException
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, FileResponse,PlainTextResponse
+from fastapi.responses import JSONResponse, FileResponse,PlainTextResponse,RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .security import BoundedBody,WRITE_METHODS
-from .auth import Principal,add_member,login,logout,owner,register,resolve,create_api_key,revoke_api_key
+from .auth import Principal,add_member,login,logout,owner,register,resolve,create_api_key,revoke_api_key,session
 from .contracts import Agent,Budget,Credentials,Member,Policy,RunRequest,Workflow
 from .kernel import create_agent,create_workflow,submit,detail,public_run,decoded,set_policy,cancel,decide
 from .store import Store,DomainError,row,rows,audit,verify_audit
@@ -60,6 +60,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=allowed_hosts,www_redirect=False)
     prefix="/api/v1"
     attempts:dict[str,deque]=defaultdict(deque)
+    oidc_states={}
     limiter_lock=threading.Lock()
 
     def auth_limit(request:Request):
@@ -207,6 +208,42 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         except DomainError as exc:
             if exc.status==401: logging.getLogger("agentkernel.security").warning("Authentication failed")
             raise
+
+    @app.get(prefix+"/auth/oidc/start")
+    def oidc_start():
+        issuer=os.getenv("OIDC_ISSUER","").rstrip("/"); client_id=os.getenv("OIDC_CLIENT_ID",""); redirect_uri=os.getenv("OIDC_REDIRECT_URI","")
+        if not issuer or not client_id or not redirect_uri: raise DomainError(503,"OIDC is not configured")
+        try:
+            from .oidc import discovery,start
+            metadata=discovery(issuer,os.getenv("OIDC_DISCOVERY_URL") or None); url,state,private=start(issuer,client_id,redirect_uri,metadata)
+        except Exception as exc: raise DomainError(503,"OIDC provider unavailable") from exc
+        oidc_states[state]=(time.monotonic()+300,private,issuer,metadata)
+        return RedirectResponse(url,status_code=302)
+
+    @app.get(prefix+"/auth/oidc/callback")
+    def oidc_callback(code:str,state:str):
+        record=oidc_states.pop(state,None)
+        if not record or record[0]<time.monotonic(): raise DomainError(401,"OIDC state invalid or expired")
+        _,private,issuer,metadata=record
+        try:
+            nonce,verifier=private.split(":",1)
+            from .oidc import exchange
+            claims=exchange(code,verifier,nonce,issuer,os.environ["OIDC_CLIENT_ID"],os.environ["OIDC_CLIENT_SECRET"],os.environ["OIDC_REDIRECT_URI"],metadata)
+            tenant_name=os.environ["OIDC_TENANT_NAME"].casefold()
+            username=claims.get("preferred_username")
+            if not isinstance(username,str) or not username: raise ValueError("OIDC username claim missing")
+            with s.read() as db:
+                user=db.execute("SELECT u.* FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE t.name=? AND u.username=?",(tenant_name,username.casefold())).fetchone()
+            if not user: raise DomainError(403,"OIDC identity is not provisioned for this tenant")
+            tenant_id=user["tenant_id"]
+            with s.tx() as db:
+                audit(db,tenant_id,"auth.oidc.login",actor=user["id"],issuer=issuer)
+                result=session(db,Principal(tenant_id,user["id"],user["role"]))
+            return result
+        except DomainError: raise
+        except Exception as exc:
+            logging.getLogger("agentkernel.oidc").warning("OIDC callback failed (%s): %s",type(exc).__name__,str(exc)[:240])
+            raise DomainError(401,"OIDC login failed") from exc
 
     @app.post(prefix+"/auth/logout")
     def logout_route(authorization:str=Header(),p:Principal=P):

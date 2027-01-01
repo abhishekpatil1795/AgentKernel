@@ -15,11 +15,10 @@
     <section class="auth-copy" aria-label="About AgentKernel">
       <div class="brand auth-brand"><img class="brand-mark" src="/static/brand-mark.svg" alt=""><span>Agent<span class="brand-accent">Kernel</span><small>Control plane</small></span></div>
       <div class="auth-intro">
-        <h1>Trust the execution.<br>Not the request.</h1>
-        <p>Define what agents can do, approve sensitive actions, and inspect the recorded execution of every workflow.</p>
-        <div class="auth-feature"><div><strong>Policy at the tool boundary</strong><small>Default-deny capability enforcement</small></div></div>
-        <div class="auth-feature"><div><strong>Durable workflow state</strong><small>Persistent steps and worker leases</small></div></div>
-        <div class="auth-feature"><div><strong>Traceable operations</strong><small>Approval decisions, budgets and audit events</small></div></div>
+        <h1>Build agents.<br>Keep control.</h1>
+        <p>Set what an agent can do, review sensitive steps, and follow every run from start to finish.</p>
+        <div class="auth-flow" aria-hidden="true"><span class="flow-node flow-policy">Policy</span><span class="flow-line"></span><span class="flow-node flow-agent">Agent</span><span class="flow-line"></span><span class="flow-node flow-record">Record</span><span class="flow-pulse"></span></div>
+        <ul class="auth-benefits"><li>Clear approval steps</li><li>Durable run history</li><li>Auditable decisions</li></ul>
       </div>
       <div class="auth-footer">AgentKernel / Local reference implementation</div>
     </section>
@@ -40,6 +39,7 @@
           <div class="form-error" id="auth-error" role="alert" hidden></div>
           <button class="primary auth-submit" type="submit" id="auth-submit">Sign in</button>
         </form>
+        <a class="sso-link" href="/api/v1/auth/oidc/start">Continue with single sign-on</a>
         <p class="form-note">New here? Create a workspace to start configuring agent capabilities and workflows.</p>
       </div>
     </main>
