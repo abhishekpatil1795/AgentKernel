@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 from fastapi import FastAPI, Depends, Header, Request, HTTPException
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse,PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .security import BoundedBody,WRITE_METHODS
@@ -54,6 +54,7 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     if hosted_origin:
         from urllib.parse import urlsplit
         allowed_hosts = [urlsplit(hosted_origin).hostname]
+        if os.getenv("AGENTKERNEL_EXTERNAL_WORKERS")=="true": allowed_hosts.append("api")
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=allowed_hosts,www_redirect=False)
     prefix="/api/v1"
     attempts:dict[str,deque]=defaultdict(deque)
@@ -306,6 +307,15 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     def ready():
         with s.read() as db: db.execute("SELECT count(*) FROM tenants").fetchone()
         return {"status":"ready","storage":"postgresql" if hosted_origin else "sqlite","mode":"hosted-synthetic" if hosted_origin else "local-mock"}
+    @app.get("/metrics",include_in_schema=False)
+    def metrics():return PlainTextResponse("# HELP agentkernel_api_ready API process readiness.\n# TYPE agentkernel_api_ready gauge\nagentkernel_api_ready 1\n",media_type="text/plain; version=0.0.4")
+    @app.post("/internal/alerts",include_in_schema=False)
+    async def alerts(request:Request):
+        try: payload=await request.json()
+        except Exception: raise DomainError(400,"Invalid alert payload")
+        names=[str(item.get("labels",{}).get("alertname","unknown"))[:80] for item in payload.get("alerts",[])[:50] if isinstance(item,dict)] if isinstance(payload,dict) else []
+        logging.getLogger("agentkernel.alerts").warning("Prometheus alert notification: %s",names)
+        return {"received":len(names)}
 
     static=Path(__file__).with_name("static")
     app.mount("/static",StaticFiles(directory=static),name="static")

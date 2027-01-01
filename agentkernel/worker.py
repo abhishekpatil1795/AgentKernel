@@ -9,7 +9,7 @@ import time
 from .kernel import claim,execute,finish
 from .store import Store,id_
 
-def work(store:Store,worker_id:str,lease:float,poll:float,delay:float=0,once:bool=False)->None:
+def work(store:Store,worker_id:str,lease:float,poll:float,delay:float=0,once:bool=False,effect_runtime=None)->None:
     stopped=False
     def stop(*_):
         nonlocal stopped
@@ -21,11 +21,11 @@ def work(store:Store,worker_id:str,lease:float,poll:float,delay:float=0,once:boo
         if c:
             print(json.dumps({"event":"claimed","worker":worker_id,"run_id":c.run_id,"step":c.key,"fence":c.fence}),flush=True)
             if delay: time.sleep(delay)
-            try:
-                result=execute(c)
-            except (ValueError,RuntimeError):
-                finish(store,c,None,"Mock execution failed")
-            else: finish(store,c,result)
+            if effect_runtime is not None and effect_runtime.dispatch_claim(c): pass
+            else:
+                try: result=execute(c)
+                except (ValueError,RuntimeError): finish(store,c,None,"Execution failed")
+                else: finish(store,c,result)
         elif not once: time.sleep(poll)
         if once:break
 
@@ -39,7 +39,15 @@ def main():
     p.add_argument("--once",action="store_true")
     a=p.parse_args()
     if not 0<a.lease<=600 or not .01<=a.poll<=60 or not 0<=a.delay<=60: p.error("Invalid timing limits")
-    s=Store(a.db);s.initialize()
-    work(s,a.id or f"worker-{id_()[:8]}",a.lease,a.poll,a.delay,a.once)
+    runtime=None
+    if os.getenv("DATABASE_URL"):
+        from .postgres import PostgresStore
+        from .effectplane.ledger import PostgresEffectLedger
+        from .effectplane.runtime import WorkflowEffectRuntime,configured_http_adapter_from_env
+        s=PostgresStore(os.environ["DATABASE_URL"],testing=True);s.initialize()
+        runtime=WorkflowEffectRuntime(PostgresEffectLedger(s.dsn,testing=True),configured_http_adapter_from_env())
+    else:
+        s=Store(a.db);s.initialize()
+    work(s,a.id or f"worker-{id_()[:8]}",a.lease,a.poll,a.delay,a.once,runtime)
 
 if __name__=="__main__": main()
