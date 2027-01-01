@@ -118,4 +118,6 @@ For design details, start with the [architecture](docs/architecture.md), [threat
 
 The [refund quickstart](docs/refund-quickstart.md) documents the PostgreSQL API flow, policy defaults, Stripe test mode boundary and stable idempotency key requirements.
 
+Owners can create scoped API keys with `POST /api/v1/api-keys` (`read`, `write`, and/or `approvals:decide`), receive the bearer value once, and revoke by the returned `key_id` with `DELETE /api/v1/api-keys/{key_id}`. Only a SHA-256 digest is persisted. Keys expire after at most 90 days. This local implementation does not provide SSO/OIDC.
+
 Run the local system benchmark with `make benchmark`. It reads only `AGENTKERNEL_TEST_POSTGRES` from the process environment or `.env`, creates and drops a temporary schema, and sends requests only to the in-process chaos API. It does not call Stripe or model providers. Results are written to `benchmarks/benchmark_results.json` and `benchmarks/benchmark_summary.md`.

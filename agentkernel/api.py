@@ -34,6 +34,9 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
         if not hosted_origin:
             yield
             return
+        if os.getenv("AGENTKERNEL_EXTERNAL_WORKERS")=="true":
+            yield
+            return
         from .cloud_worker import start_worker
         stop, thread = start_worker(s,effect_runtime=effect_runtime)
         try:
