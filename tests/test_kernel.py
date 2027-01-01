@@ -212,6 +212,7 @@ class KernelTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/agents", foreign), [])
         self.assertEqual(self.request("GET", "/workflows", foreign), [])
         self.assertEqual(self.request("GET", "/runs", foreign), [])
+
         self.request("POST", "/workflows", foreign, 404, json={
             "name": "foreign-agent", "agent_id": agent["id"], "nodes": [node()],
         })
@@ -225,6 +226,17 @@ class KernelTests(unittest.TestCase):
         self.assertNotEqual(other_run["id"], run["id"])
         self.assertEqual(len(self.request("GET", "/runs")), 1)
         self.assertEqual(len(self.request("GET", "/runs", foreign)), 1)
+
+    def test_scoped_api_key_is_hashed_and_revocable(self):
+        key=self.expect(self.client.post(f"{API}/api-keys",headers=self.headers(),json={"name":"read-only","scopes":["read"],"ttl_seconds":3600}),201)
+        self.assertTrue(key["token"].startswith("ak_"))
+        self.assertNotEqual(key["token"],key["key_id"])
+        headers={"Authorization":"Bearer "+key["token"]}
+        self.client.get(f"{API}/runs",headers=headers).raise_for_status()
+        self.expect(self.client.post(f"{API}/auth/logout",headers=headers),403)
+        revoked=self.client.request("DELETE",f"{API}/api-keys/{key['key_id']}",headers=self.headers(),json={})
+        self.assertEqual(revoked.status_code,200);self.assertTrue(revoked.json()["revoked"])
+        self.expect(self.client.get(f"{API}/runs",headers=headers),401)
 
     def test_idempotency_same_request_and_conflicting_reuse(self):
         flow = self.workflow()

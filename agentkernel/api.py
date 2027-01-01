@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .security import BoundedBody,WRITE_METHODS
-from .auth import Principal,add_member,login,logout,owner,register,resolve
+from .auth import Principal,add_member,login,logout,owner,register,resolve,create_api_key,revoke_api_key
 from .contracts import Agent,Budget,Credentials,Member,Policy,RunRequest,Workflow
 from .kernel import create_agent,create_workflow,submit,detail,public_run,decoded,set_policy,cancel,decide
 from .store import Store,DomainError,row,rows,audit,verify_audit
@@ -111,10 +111,15 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
                  "type":e["type"]} for e in exc.errors()[:30]]
         return JSONResponse({"type":"about:blank","title":"Request validation failed","status":422,"request_id":request.state.request_id,"errors":errors},status_code=422,media_type="application/problem+json")
 
-    def principal(authorization:str|None=Header(default=None))->Principal:
+    def principal(request:Request,authorization:str|None=Header(default=None))->Principal:
         if not authorization or not authorization.startswith("Bearer "):
             raise DomainError(401,"Bearer token required")
-        return resolve(s,authorization[7:])
+        p=resolve(s,authorization[7:])
+        if p.api_key:
+            path=request.url.path.removeprefix(prefix)
+            required="approvals:decide" if path.endswith("/decision") else ("read" if request.method=="GET" else "write")
+            if required not in p.scopes: raise DomainError(403,"API key scope does not allow this operation")
+        return p
 
     P=Depends(principal)
     if getattr(s,"hosted",False):
@@ -185,6 +190,12 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
 
     @app.post(prefix+"/members",status_code=201)
     def member_route(data:Member,p:Principal=P): return add_member(s,p,data.username,data.password)
+    @app.post(prefix+"/api-keys",status_code=201)
+    def api_key_create(data:dict, p:Principal=P):
+        if set(data)-{"name","scopes","ttl_seconds"}: raise DomainError(422,"Invalid API key fields")
+        return create_api_key(s,p,str(data.get("name","")),data.get("scopes",[]),data.get("ttl_seconds",86400))
+    @app.delete(prefix+"/api-keys/{key_id}")
+    def api_key_revoke(key_id:str,p:Principal=P): return revoke_api_key(s,p,key_id)
 
     @app.get(prefix+"/agents")
     def agents(p:Principal=P):

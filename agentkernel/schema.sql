@@ -15,6 +15,12 @@ CREATE TABLE IF NOT EXISTS sessions (
  digest TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, expires_at REAL NOT NULL,
  FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
 );
+CREATE TABLE IF NOT EXISTS api_keys (
+ id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
+ name TEXT NOT NULL, scopes TEXT NOT NULL, created_at REAL NOT NULL,
+ expires_at REAL NOT NULL, revoked_at REAL,
+ FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
+);
 CREATE TABLE IF NOT EXISTS agents (
  tenant_id TEXT NOT NULL REFERENCES tenants(id),id TEXT NOT NULL,name TEXT NOT NULL,
  version INTEGER NOT NULL, capabilities TEXT NOT NULL, providers TEXT NOT NULL,
