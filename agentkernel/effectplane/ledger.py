@@ -866,6 +866,7 @@ class PostgresEffectLedger:
         lease_seconds: int = 30,
         *,
         run_id: str | None = None,
+        intent_id: str | None = None,
         exclude_contract: str | None = None,
     ) -> ReconcileClaim | None:
         if lease_seconds < 1:
@@ -878,6 +879,7 @@ class PostgresEffectLedger:
                 FROM effect_intents i
                 WHERE i.tenant_id=%s AND i.dispatch_phase IN ('DISPATCHED','RECONCILING','COMPENSATING')
                   AND (%s::text IS NULL OR i.run_id=%s)
+                  AND (%s::uuid IS NULL OR i.intent_id=%s::uuid)
                   AND (%s::text IS NULL OR i.contract_id<>%s)
                   AND (i.next_reconcile_at IS NULL OR i.next_reconcile_at<=%s)
                   AND (i.reconcile_lease_until IS NULL OR i.reconcile_lease_until<=%s)
@@ -887,6 +889,8 @@ class PostgresEffectLedger:
                     tenant_id,
                     run_id,
                     run_id,
+                    intent_id,
+                    intent_id,
                     exclude_contract,
                     exclude_contract,
                     now,

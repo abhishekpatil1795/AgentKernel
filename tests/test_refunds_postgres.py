@@ -36,6 +36,23 @@ class RefundPostgresTests(unittest.TestCase):
 
     def request(self,amount=5000,key=None): return self.service.request("tenant-a","pi_test",amount,key or str(uuid.uuid4()))
 
+    def test_only_requested_intent_is_claimed(self):
+        ids = []
+        for _ in range(2):
+            key = str(self.request(100)["request_id"])
+            self.provider.timeout_after_accept = True
+            self.assertEqual(self.service.process("tenant-a", key)["status"],"CHECKING")
+            ids.append(key)
+        with self.service._tx() as db:
+            db.execute("UPDATE effect_intents SET next_reconcile_at=now()")
+            target = self.service._intent(db,self.service._get(db,"tenant-a",ids[1]))
+        with patch.object(self.service.ledger,"claim_reconciliation",wraps=self.service.ledger.claim_reconciliation) as claim:
+            self.assertEqual(self.service.process("tenant-a",ids[1])["status"],"REFUNDED")
+            self.assertEqual(claim.call_args.kwargs["intent_id"],str(target["intent_id"]))
+        with self.service._tx() as db:
+            other = self.service._intent(db,self.service._get(db,"tenant-a",ids[0]))
+            self.assertEqual(other["attempt_count"],1)
+
     def test_harden_negative_decision_never_sends(self):
         for state in ("READY", "PROCESSING", "CHECKING", "PENDING_APPROVAL", "REJECTED", "FAILED", "REFUNDED", "ESCALATED"):
             key = str(self.request(50)["request_id"])

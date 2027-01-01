@@ -525,6 +525,7 @@ class RefundService:
                         "refund-reconciler",
                         lease_seconds=60,
                         run_id=str(request_id),
+                        intent_id=str(intent["intent_id"]),
                     )
             elif rec["status"] in {"READY", "PROCESSING"}:
                 if not (rec["approval_required"] and not rec["approved_by"]):

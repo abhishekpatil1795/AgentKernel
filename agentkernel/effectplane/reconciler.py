@@ -88,6 +88,7 @@ class EffectReconciler:
         lease_seconds: int = 30,
         *,
         run_id: str | None = None,
+        intent_id: str | None = None,
         exclude_contract: str | None = None,
     ) -> ReconcileResult | None:
         claim = self.ledger.claim_reconciliation(
@@ -95,6 +96,7 @@ class EffectReconciler:
             worker_id,
             lease_seconds,
             run_id=run_id,
+            intent_id=intent_id,
             exclude_contract=exclude_contract,
         )
         if claim is None:
