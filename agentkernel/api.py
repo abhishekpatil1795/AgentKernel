@@ -60,7 +60,6 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=allowed_hosts,www_redirect=False)
     prefix="/api/v1"
     attempts:dict[str,deque]=defaultdict(deque)
-    oidc_states={}
     limiter_lock=threading.Lock()
 
     def auth_limit(request:Request):
@@ -217,16 +216,20 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             from .oidc import discovery,start
             metadata=discovery(issuer,os.getenv("OIDC_DISCOVERY_URL") or None); url,state,private=start(issuer,client_id,redirect_uri,metadata)
         except Exception as exc: raise DomainError(503,"OIDC provider unavailable") from exc
-        oidc_states[state]=(time.monotonic()+300,private,issuer,metadata)
+        nonce,verifier=private.split(":",1)
+        with s.tx() as db:
+            db.execute("DELETE FROM oidc_login_states WHERE expires_at<=?",(time.time(),))
+            db.execute("INSERT INTO oidc_login_states(state,nonce,verifier,issuer,metadata,expires_at) VALUES(?,?,?,?,?,?)",(state,nonce,verifier,issuer,json.dumps(metadata),time.time()+300))
         return RedirectResponse(url,status_code=302)
 
     @app.get(prefix+"/auth/oidc/callback")
     def oidc_callback(code:str,state:str):
-        record=oidc_states.pop(state,None)
-        if not record or record[0]<time.monotonic(): raise DomainError(401,"OIDC state invalid or expired")
-        _,private,issuer,metadata=record
+        with s.tx() as db:
+            record=db.execute("DELETE FROM oidc_login_states WHERE state=? AND expires_at>? RETURNING nonce,verifier,issuer,metadata",(state,time.time())).fetchone()
+        if not record: raise DomainError(401,"OIDC state invalid or expired")
         try:
-            nonce,verifier=private.split(":",1)
+            nonce,verifier,issuer=record["nonce"],record["verifier"],record["issuer"]
+            metadata=json.loads(record["metadata"])
             from .oidc import exchange
             claims=exchange(code,verifier,nonce,issuer,os.environ["OIDC_CLIENT_ID"],os.environ["OIDC_CLIENT_SECRET"],os.environ["OIDC_REDIRECT_URI"],metadata)
             tenant_name=os.environ["OIDC_TENANT_NAME"].casefold()

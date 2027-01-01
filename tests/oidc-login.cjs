@@ -10,6 +10,8 @@ async function main() {
   try {
     const context = await browser.newContext();
     const page = await context.newPage();
+    let callbackUrl="";
+    page.on("response",response=>{if(response.url().includes("/api/v1/auth/oidc/callback")) callbackUrl=response.url();});
     let started=false;
     for(let attempt=0;attempt<30;attempt++) {
       try { await page.goto(base+"/api/v1/auth/oidc/start",{waitUntil:"domcontentloaded",timeout:2000}); started=true; break; }
@@ -31,6 +33,8 @@ async function main() {
     if(!session.token||!session.user_id||!session.tenant_id) throw new Error("OIDC callback did not issue a complete session");
     const response=await page.request.get(base+"/api/v1/agents",{headers:{Authorization:"Bearer "+session.token}});
     if(!response.ok()) throw new Error("OIDC session API check returned HTTP "+response.status());
+    const replay=await page.request.get(callbackUrl);
+    if(replay.status()!==401) throw new Error("OIDC callback state was not consumed after use");
     console.log("PASS Keycloak authorization, callback validation, tenant mapping, and API session");
     await context.close();
   } finally { await browser.close(); }

@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS sessions (
  digest TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, expires_at REAL NOT NULL,
  FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
 );
+CREATE TABLE IF NOT EXISTS oidc_login_states (
+ state TEXT PRIMARY KEY, nonce TEXT NOT NULL, verifier TEXT NOT NULL, issuer TEXT NOT NULL,
+ metadata TEXT NOT NULL, expires_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS api_keys (
  id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
  name TEXT NOT NULL, scopes TEXT NOT NULL, created_at REAL NOT NULL,
