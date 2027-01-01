@@ -1,0 +1,13 @@
+import unittest
+from agentkernel import auth, contracts, store, worker, oidc
+from unittest.mock import Mock, patch
+
+
+class HardeningTests(unittest.TestCase):
+    def test_scope_policy(self):
+        for path in ("/members", "/api-keys", "/api-keys/id", "/approvals/id/approve",
+                     "/refunds/id/decision", "/effectplane/contracts/id/1/approve"):
+            self.assertFalse(auth.key_permitted("POST", path, ("write", "read")))
+        self.assertTrue(auth.key_permitted("POST", "/refunds", ("write",)))
+        self.assertFalse(auth.key_permitted("GET", "/refunds", ("write",)))
+

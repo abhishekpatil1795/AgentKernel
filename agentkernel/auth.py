@@ -91,7 +91,7 @@ def resolve(store:Store,token:str)->Principal:
 
 def create_api_key(store:Store,p:Principal,name:str,scopes:list[str],ttl_seconds:int)->dict:
     owner(p)
-    allowed={"read","write","approvals:decide"}
+    allowed={"read","write"}
     if not name or len(name)>80 or not scopes or len(set(scopes))!=len(scopes) or not set(scopes)<=allowed: raise DomainError(422,"Invalid API key name or scopes")
     if not 60<=ttl_seconds<=7776000: raise DomainError(422,"API key expiry must be between 60 seconds and 90 days")
     token="ak_"+secrets.token_urlsafe(32); digest=hashlib.sha256(token.encode()).hexdigest(); key_id=id_(); now=time.time()
@@ -130,3 +130,14 @@ def add_member(store:Store,p:Principal,username:str,password:str)->dict:
     except sqlite3.IntegrityError as exc:
         raise DomainError(409,"Username already exists") from exc
     return {"id":u,"username":username,"role":"approver"}
+
+
+def key_permitted(method: str, path: str, scopes: tuple[str, ...]) -> bool:
+    parts = path.strip("/").split("/")
+    if parts[0] in {"members", "api-keys", "auth", "approvals"}:
+        return method == "GET" and parts[0] == "approvals" and "read" in scopes
+    if method == "GET":
+        return "read" in scopes
+    if parts[0] == "effectplane" or parts[-1] in {"decision","approve","reject"}:
+        return False
+    return "write" in scopes

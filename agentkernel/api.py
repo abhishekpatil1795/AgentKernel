@@ -124,8 +124,8 @@ def create_app(store:Store|None=None, *, hosted_origin:str|None=None)->FastAPI:
             digest=hashlib.sha256(token.encode()).hexdigest()
             rate_limit(digest, 120, "API key rate limit")
             path=request.url.path.removeprefix(prefix)
-            required="approvals:decide" if path.endswith("/decision") else ("read" if request.method=="GET" else "write")
-            if required not in p.scopes: raise DomainError(403,"API key scope does not allow this operation")
+            from .auth import key_permitted
+            if not key_permitted(request.method, path, p.scopes): raise DomainError(403,"API key scope does not allow this operation")
         return p
 
     P=Depends(principal)
