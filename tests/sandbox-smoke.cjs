@@ -10,7 +10,21 @@ const auth=async(org,user,mode="login")=>({...await request("/auth/"+mode,"POST"
  const owner=await auth("demo","owner"), approver=await auth("demo","approver");
  const other=await auth("other","tester","register");
  assert.equal((await request("/agents","GET",{},other)).length,0);
- assert.equal((await request("/workflows","GET",{},owner)).length,1);
+ const initial=await request("/dashboard","GET",{},owner);
+ assert.equal(initial.agents,0);
+ assert.equal(initial.workers,0);
+ assert.deepEqual(await request("/workers","GET",{},owner),[]);
+ assert.deepEqual(await request("/workflows","GET",{},owner),[]);
+ const capabilities=["document.inspect","model.generate","finance.record"];
+ for (const capability of capabilities) {
+   await request("/policies/"+capability,"PUT",{effect:capability==="finance.record"?"approval":"allow"},owner);
+ }
+ const agent=await request("/agents","POST",{name:"Invoice assistant",capabilities,providers:["mock-primary"]},owner);
+ await request("/workflows","POST",{name:"Invoice review",agent_id:agent.id,nodes:[
+   {key:"inspect",capability:"document.inspect",args:{text:"Fictional invoice"},depends_on:[]},
+   {key:"summarize",capability:"model.generate",args:{prompt:"Summarize the invoice"},depends_on:["inspect"]},
+   {key:"record",capability:"finance.record",args:{reference:"INV-001",amount:100},depends_on:["summarize"]}
+ ]},owner);
  const flow=(await request("/workflows","GET",{},owner))[0];
  const run=await request("/workflows/"+flow.id+"/runs","POST",{budget:5,priority:0},owner,{"Idempotency-Key":"test"});
  assert.equal(run.status,"waiting_approval");assert.equal(run.spent,4);

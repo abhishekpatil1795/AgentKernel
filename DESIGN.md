@@ -1,31 +1,11 @@
-# Design: AgentKernel
+# AgentKernel frontend
 
-The locked system for this local execution console.
+The public site and workspace share the AgentKernel mark, deep teal and sand, and readable system typography. The customer journey starts with a sample approval on the home page.
 
-## System
-- Genre: modern-minimal, app screen.
-- Theme: Coral, warm editorial enterprise workbench.
-- Signature: the real execution ledger, run status, policy decisions and credit balance.
-- Audience: developers and security engineers. No synthetic marketing numbers or stock imagery.
-- Light is default; the existing dark mode remains.
+- Public home. Animated desert horizon and a three-step walkthrough.
+- Sandbox. Direct entry as the demo owner or reviewer, with an optional custom workspace. Fresh sessions start empty and add sample records on request.
+- Sign-in. Existing workspace sign-in, invitations, and single sign-on.
+- Workspace. Plain labels and contextual help for every page, with an animated horizon and high-contrast sidebar. Technical identifiers remain available for support and audit.
+- Limits, privacy and terms. Shared typography and navigation connect the reference pages to the site.
 
-## Tokens
-Source of truth: agentkernel/static/tokens.css. Paper is warm ivory, navigation is warm gray, records are cotton white, ink is charcoal. Coral marks the selected workspace action or focus, and semantic colors apply only to status and feedback. Dark mode uses warm charcoal surfaces with re-derived contrast. System sans and mono are local fallbacks (no external font fetch); body 16px, 4px spacing scale. Record radius 8px; controls 6px.
-
-## Controls
-- Primary: charcoal fill, paper ink, 40px minimum, 44px on narrow screens.
-- Secondary: paper fill and neutral border; text actions underlined.
-- Keyboard focus uses coral ring; disabled fill, ink and cursor differ.
-- Preserve native forms, selects, dialogs, tabular numerals and horizontal table scrolling.
-
-## Motion
-Static work surfaces. Press feedback only; reduced motion removes transforms/animations.
-
-## Screens
-- Sign in: editorial copy alongside a compact, accessible form.
-- Overview: flat status strip, demo entry, execution ledger, then status and credit panels.
-- Registry, executions, approvals, policies, audit and workers: table-first.
-- Settings: neutral capacity strip and existing configuration forms.
-
-## Exports
-agentkernel/static/tokens.css, base.css, styles.css. All nine views share the same system.
+Keep both copies of customer.css, brand-mark.svg, and motion.js in sync. Use transform and opacity for motion and respect reduced-motion preferences. Keep focus outlines visible and expose status in text.

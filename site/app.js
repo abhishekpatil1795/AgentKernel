@@ -4,8 +4,8 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const CAPABILITIES = ["model.generate", "document.inspect", "finance.record"];
 const PROVIDERS = ["mock-primary", "mock-backup"];
 const PAGES = {
-  overview: "Overview", agents: "Agents", workflows: "Workflows", runs: "Executions",
-  approvals: "Approvals", policies: "Policies", audit: "Audit log", workers: "Workers", settings: "Settings"
+  overview: "Overview", agents: "Agents", workflows: "Workflows", runs: "Run history",
+  approvals: "Approvals", policies: "Rules", audit: "Activity log", workers: "Run services", settings: "Settings"
 };
 const DEMO_NODES = [
   { key: "inspect", capability: "document.inspect", args: { text: "Synthetic invoice INV-001 for 100 units. Review for demonstration." }, depends_on: [] },
@@ -15,6 +15,7 @@ const DEMO_NODES = [
 let session = readSession();
 let authMode = "login";
 let page = "overview";
+let renderedPage = null;
 let snapshot = {};
 let refreshing = false;
 let requestVersion = 0;
@@ -99,7 +100,7 @@ function updateThemeLabels(){ const dark=document.documentElement.dataset.theme=
 function setAuthMode(mode) {
   authMode = mode === "register" ? "register" : "login";
   const registering = authMode === "register";
-  $("#auth-title").textContent = registering ? "Sign up" : "Sign in";
+  $("#auth-title").textContent = registering ? "Create a demo workspace" : "Enter the sandbox";
   $("#auth-subtitle").textContent = registering ? "Create a fictional workspace and its first owner." : "Use a fictional demo workspace.";
   $("#auth-submit").textContent = registering ? "Sign up" : "Sign in";
   $("#password").value = "demo-only-123";
@@ -121,7 +122,7 @@ function showApp() {
   navigate(owner() ? "overview" : "approvals");
 }
 function signOut() {
-  $("#skip-link").setAttribute("href", "#auth-form");
+  $("#skip-link").setAttribute("href", "#auth-title");
   requestVersion++;
   refreshing = false;
   runFilter = 'all';
@@ -210,8 +211,24 @@ function errorCard(name) {
   const err = snapshot[name]?.error;
   return err ? '<div class="card"><div class="card-content full-padding"><p class="text-error" role="alert">' + e(err) + '</p><button class="text-button" data-action="refresh">Try again</button></div></div>' : "";
 }
+const PAGE_HELP = {
+  overview: ["Start with a sample run", "Try the example to follow an invoice through an approval and see its results.", "What is a run?", "A run is one attempt to follow a workflow, from the first step to the final result."],
+  agents: ["Choose what an agent can use", "An agent is an AI helper. Give it the tools it needs for its job.", "What is a version?", "A version is a saved setup. Existing workflows keep the version they were built with."],
+  workflows: ["Build a repeatable set of steps", "Choose an agent, then arrange the steps it should follow. Open a workflow to run it.", "What is a dependency?", "A step that depends on another waits until the earlier step finishes."],
+  runs: ["Find out what happened", "Open a run to see which steps finished, which need review, and which failed.", "What are credits?", "Credits are execution units. Each action uses part of the run’s limit."],
+  approvals: ["Decide whether a step can continue", "Open a pending item and check the action details. An eligible reviewer can approve or decline it.", "Why a separate reviewer?", "The person who started the work should not approve their own sensitive action."],
+  policies: ["Put guardrails around each tool", "Allow a tool, block it, or ask a reviewer before it runs.", "When does a rule take effect?", "The workspace checks the current rule when preparing an action and again at the execution boundary."],
+  audit: ["Look up a workspace decision", "Use the activity log to see when something changed and which run it belonged to.", "What is a record hash?", "It helps verify whether a record or its history has been altered."],
+  workers: ["Check whether runs can start", "In this sandbox, the browser handles each simulated run directly.", "What is a last check-in?", "In a real workspace, this is when a run service last reported. The sandbox has no services to check in."],
+  settings: ["Manage workspace access and credits", "Workspace owners can change the credit limit and manage available access options.", "What does reserved mean?", "Reserved credits are held for work in progress."],
+  refunds: ["Follow a test refund", "Use a test payment and enter the amount in cents. Review its status here before taking further action.", "Why might a refund wait?", "Some requests need a separate approval or confirmation from the test provider."],
+  effects: ["Check actions with an uncertain outcome", "Open the recorded action and review the available evidence before attempting another action.", "Why is the outcome uncertain?", "An external service may have received a request even when it did not return a response."]
+};
 function header(title, description, actions = "") {
-  return '<div class="page-heading"><div><h1>' + e(title) + "</h1><p>" + e(description) + '</p></div><div class="page-actions">' + actions + "</div></div>";
+  const help = PAGE_HELP[page];
+  const guide = help ? '<section class="workspace-guide"><h2>' + e(help[0]) + '</h2><p>' + e(help[1]) +
+    '</p><details><summary>' + e(help[2]) + '</summary><p>' + e(help[3]) + '</p></details></section>' : "";
+  return '<div class="page-heading"><div><h1>' + e(title) + "</h1><p>" + e(description) + '</p></div><div class="page-actions">' + actions + "</div></div>" + guide;
 }
 function button(label, action, id = "", type = "secondary") {
   return '<button class="' + type + '" type="button" data-action="' + e(action) + '" data-id="' + e(id) + '">' + e(label) + "</button>";
@@ -249,14 +266,14 @@ function runTable(runs, actions) {
 }
 function overview() {
   const d = get("dashboard");
-  let out = header("Execution overview", "Monitor agent runs, budget use and governance across your workspace.",
+  let out = header("Your workspace", "See what’s running, what needs you, and how much credit remains.",
     owner() ? button("New agent", "agent-new", "", "primary") + (list("runs").length ? button("Create demo workflow", "demo") : "") : "");
   if (!d) return out + (errorCard("dashboard") || empty("Dashboard unavailable", "Try refreshing your workspace."));
   out += '<div class="metric-grid">' +
       metric("Registered agents", d.agents, "⬡", "Immutable agent versions") +
       metric("Running executions", d.running, "▷", amount(d.queued) + " queued") +
       metric("Waiting for approval", d.waiting, "◇", "Human decision required") +
-      metric("Active workers", d.workers, "▦", "Worker registry") +
+      metric("Background workers", d.workers, "▦", "Runs happen in this tab") +
     "</div>";
   const states = [
     ["Completed", d.completed, "completed"], ["Running", d.running, "running"],
@@ -271,13 +288,13 @@ function overview() {
   const budgetCard = card("Workspace budget", "Synthetic execution units",
     '<div class="card-content"><div class="budget-line"><strong>' + amount(d.spent) + '</strong><span class="muted">/ ' + amount(d.budget) + ' units spent</span></div><progress class="budget-progress" max="100" value="' + percent + '" aria-label="Budget consumed"></progress><div class="budget-detail"><span>' + Math.round(percent) + '% consumed</span><span>' + (typeof d.budget === "number" && typeof d.spent === "number" ? amount(d.budget-d.spent) : "—") + ' unspent units</span></div><p class="small-caption">Reserved units: ' + amount(d.reserved) + '. See Settings for available units and the workspace limit.</p></div>',
     button("Budget settings", "go", "settings"));
-  if (owner() && !snapshot.runs?.error && list("runs").length === 0) out += '<div class="callout"><div><h2>Explore the secure execution path</h2><p>Provision a synthetic invoice workflow with model fallback and a human-approval step. No paid models or external tools are used.</p></div>' + button("Set up demo", "demo", "", "primary") + "</div>";
+  if (owner() && !snapshot.runs?.error && list("runs").length === 0) out += '<div class="callout"><div><h2>Try a sample workflow</h2><p>Follow a fictional invoice through a human approval. The sample uses simulated tools.</p></div>' + button("Set up sample", "demo", "", "primary") + "</div>";
   out += errorCard("runs") || card("Recent executions", "Latest workflow runs in this workspace", runTable(list("runs").slice(0, 8), true), button("All executions", "go", "runs"));
   out += '<div class="overview-grid">' + stateCard + budgetCard + "</div>";
   return out;
 }
 function agents() {
-  return header("Agents", "Every registration creates an immutable version with explicit capabilities and provider order.", owner() ? button("New agent version", "agent-new", "", "primary") : "") +
+  return header("Agents", "Choose which tools an agent may use and which AI model it tries first.", owner() ? button("New agent version", "agent-new", "", "primary") : "") +
     (errorCard("agents") || card("Agent registry", list("agents").length + " registered versions",
       list("agents").length ? table(["Name", "Version", "Agent ID", "Capabilities", "Model providers"], list("agents").map(a => [
         "<strong>" + value(a.name) + "</strong>", "v" + value(a.version), '<span class="mono" title="' + e(a.id) + '">' + e(shortId(a.id)) + "</span>",
@@ -285,12 +302,12 @@ function agents() {
       ])) : empty("No agents registered", "Define an agent's tool capabilities and model provider order.", owner() ? button("Register agent", "agent-new", "", "primary") : "")));
 }
 function workflows() {
-  return header("Workflows", "Define validated, immutable dependency graphs and launch durable executions.", owner() ? button("New workflow version", "workflow-new", "", "primary") : "") +
+  return header("Workflows", "A workflow is a set of steps an agent follows. Open one to start a run.", owner() ? button("New workflow version", "workflow-new", "", "primary") : "") +
     (errorCard("workflows") || card("Workflow registry", list("workflows").length + " registered versions",
       list("workflows").length ? table(["Workflow", "Version", "Agent version", "Steps", "Actions"], list("workflows").map(w => [
         "<strong>" + value(w.name) + '</strong><br><span class="mono faint">' + e(shortId(w.id)) + "</span>", "v" + value(w.version),
         e(list("agents").find(a => a.id === w.agent_id)?.name || shortId(w.agent_id)), amount(asList(w.nodes).length),
-        '<div class="row-actions">' + button("View DAG", "workflow-detail", w.id) + (owner() ? button("Run", "run-new", w.id, "primary") : "") + "</div>"
+        '<div class="row-actions">' + button("View steps", "workflow-detail", w.id) + (owner() ? button("Run", "run-new", w.id, "primary") : "") + "</div>"
       ])) : empty("No workflows registered", "Create a DAG from a registered agent version.", owner() ? button("Create demo", "demo", "", "primary") : "")));
 }
 function runs() {
@@ -301,7 +318,7 @@ function runs() {
   const options = [["all","All statuses"], ...states.map(st => [st, st.replaceAll("_"," ").toLowerCase()])];
   const filter = '<label class="inline-filter">Status <select id="run-filter">' + options.map(([v,t]) =>
     '<option value="' + e(v) + '"' + (v === runFilter ? ' selected' : '') + '>' + e(t) + '</option>').join("") + '</select></label>';
-  return header("Executions", "Inspect persistent step states, results and recorded event history.", owner() ? button("Launch workflow", "go", "workflows", "primary") : "") +
+  return header("Run history", "Open a run to see each step, its result, and any approval it needs.", owner() ? button("Launch workflow", "go", "workflows", "primary") : "") +
     (errorCard("runs") || card("Execution history", visible.length + " of " + items.length + " workflow runs", runTable(visible, true), filter));
 }
 function isPending(s) { return ["pending", "waiting", "waiting_approval", "awaiting_approval"].includes(String(s).toLowerCase()); }
@@ -319,7 +336,7 @@ function approvals() {
 function policies() {
   const configured = list("policies");
   const all = [...new Set(CAPABILITIES.concat(configured.map(p => p.capability)))];
-  return header("Capability policies", "Evaluate allow, deny or approval at the tool execution boundary. Unconfigured capabilities are denied.") +
+  return header("Rules", "Choose what agents can do automatically, what needs review, and what stays blocked.") +
   (errorCard("policies") || card("Policy rules", "Changes apply to subsequent authorization decisions.",
     table(["Capability", "Effective policy", "Change policy"], all.map(cap => {
       const rule = configured.find(p => p.capability === cap);
@@ -330,7 +347,7 @@ function policies() {
 }
 function audit() {
   const events = list("audit-events");
-  return header("Audit log", "Inspect simulated events and illustrative hashes. These are not tamper-evident evidence.") +
+  return header("Activity log", "Inspect simulated events and illustrative hashes. These are not tamper-evident evidence.") +
     (errorCard("audit-events") || card("Event stream", events.length + " recorded entries",
       events.length ? table(["Sequence", "Event", "Time", "Run", "Details", "Illustrative hash"], events.map(ev => [
         '<span class="mono">' + value(ev.seq) + "</span>", '<strong class="mono">' + value(ev.kind) + "</strong>", e(when(ev.time)),
@@ -340,7 +357,7 @@ function audit() {
 }
 function workers() {
   const items = list("workers");
-  return header("Workers", "Inspect simulated worker identities and heartbeat times.") +
+  return header("Run services", "Inspect simulated worker identities and heartbeat times.") +
     (errorCard("workers") || card("Worker registry", items.length + " registered workers",
       items.length ? table(["Worker ID", "Status", "Last heartbeat"], items.map(w => [
         '<span class="mono" title="' + e(w.id) + '">' + value(w.id) + "</span>", status(w.status), e(when(w.last_seen))
@@ -360,7 +377,11 @@ function settings() {
 function renderPage() {
   if (!session) return;
   const render = { overview, agents, workflows, runs, approvals, policies, audit, workers, settings }[page];
-  $("#page").innerHTML = render();
+  const content = $("#page");
+  content.classList.toggle("page-enter", page !== renderedPage);
+  content.innerHTML = render();
+  renderedPage = page;
+  $("#app-screen").dataset.activePage = page;
 }
 
 function openDialog(title, content, wide = false) {
@@ -416,14 +437,24 @@ async function workflowNew() {
   const defaultNodes = JSON.stringify([DEMO_NODES[0]], null, 2);
   formDialog("Create workflow version", "Define step keys, capabilities, typed arguments, and dependency keys. The sandbox checks the dependency graph.",
     input("Workflow name", "name", { placeholder: "Invoice review" }) + select +
-    '<label for="field-nodes">Steps (JSON array)</label><textarea id="field-nodes" name="nodes" required rows="12" spellcheck="false" class="mono">' + e(defaultNodes) + "</textarea>",
+    '<label for="field-template">Starting template</label><select id="field-template"><option value="inspect">Inspect a sample invoice</option><option value="review">Review and record a sample invoice</option></select>' +
+    '<p id="template-help">Reads the sample invoice and records its inspection result.</p>' +
+    '<details class="workflow-advanced"><summary>Edit steps (advanced)</summary><label for="field-nodes">Steps (JSON array)</label><textarea id="field-nodes" name="nodes" required rows="12" spellcheck="false" class="mono">' + e(defaultNodes) + "</textarea></details>",
     "Create workflow", async data => {
       let nodes;
       try { nodes = JSON.parse(data.get("nodes")); } catch { throw new Error("Steps must be a valid JSON array."); }
       await api("/workflows", { method: "POST", body: { name: data.get("name"), agent_id: data.get("agent_id"), nodes } });
       closeDialog(); toast("Workflow version registered"); navigate("workflows");
     }, true);
+  $("#field-template").addEventListener("change", event => {
+    const review = event.currentTarget.value === "review";
+    $("#field-nodes").value = review ? JSON.stringify(DEMO_NODES, null, 2) : defaultNodes;
+    $("#template-help").textContent = review
+      ? "Inspects, summarizes, then records a sample invoice. Your rules decide if a reviewer is needed."
+      : "Reads the sample invoice and records its inspection result.";
+  });
 }
+
 async function workflowDetail(id) {
   const workflow = list("workflows").find(w => w.id === id);
   if (!workflow) throw new Error("Workflow not present. Refresh the registry.");
@@ -501,11 +532,11 @@ function memberNew() {
     });
 }
 function demo() {
-  formDialog("Provision demo workflow",
+  formDialog("Set up a sample workflow",
     "This will create new immutable agent and workflow versions, explicitly set model.generate and document.inspect to allow, and finance.record to approval. Existing rules for these capabilities will change. This is synthetic local execution; no real financial transaction or model call occurs.",
     '<div class="steps">' + DEMO_NODES.map(n => '<div class="step"><div><strong class="mono">' + e(n.key) + '</strong><p>' + e(n.capability) + " · " + (n.depends_on.length ? "After " + e(n.depends_on.join(", ")) : "Root step") + "</p></div>" + status(n.capability === "finance.record" ? "approval" : "allow") + "</div>").join("") + "</div>" +
     '<fieldset class="spaced-fieldset"><legend>Confirmation</legend><label class="checkbox-label"><input type="checkbox" required name="confirm"><span>I authorize these three policy changes.</span></label></fieldset><p class="form-note">Provisioning uses multiple API operations. If one fails, earlier successful changes remain recorded.</p>',
-    "Provision demo", async () => {
+    "Set up sample", async () => {
       for (const cap of CAPABILITIES) await api("/policies/" + encodeURIComponent(cap), { method: "PUT", body: { effect: cap === "finance.record" ? "approval" : "allow" } });
       const agent = await api("/agents", { method:"POST", body:{name:"Synthetic invoice assistant", capabilities:CAPABILITIES, providers:PROVIDERS} });
       const flow = await api("/workflows", { method:"POST", body:{name:"Synthetic invoice review", agent_id:agent.id, nodes:DEMO_NODES} });

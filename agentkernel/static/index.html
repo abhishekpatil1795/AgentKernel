@@ -4,66 +4,70 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="/static/brand-mark.svg" type="image/svg+xml">
   <title>AgentKernel | Control plane</title>
   <meta name="description" content="Configure agent capabilities, govern workflow executions and review recorded actions.">
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/customer.css">
+  <script src="/static/motion.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <a class="skip-link" id="skip-link" href="#auth-form">Skip to content</a>
   <div id="auth-screen" class="auth-screen">
     <section class="auth-copy" aria-label="About AgentKernel">
-      <div class="brand auth-brand"><img class="brand-mark" src="/static/brand-mark.svg" alt=""><span>Agent<span class="brand-accent">Kernel</span><small>Control plane</small></span></div>
+      <div class="dune-scene" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="brand auth-brand"><img class="brand-mark" src="/static/brand-mark.svg" alt=""><span>AgentKernel</span></div>
       <div class="auth-intro">
-        <h1>Build agents.<br>Keep control.</h1>
-        <p>Set what an agent can do, review sensitive steps, and follow every run from start to finish.</p>
-        <div class="auth-flow" aria-hidden="true"><span class="flow-node flow-policy">Policy</span><span class="flow-line"></span><span class="flow-node flow-agent">Agent</span><span class="flow-line"></span><span class="flow-node flow-record">Record</span><span class="flow-pulse"></span></div>
-        <ul class="auth-benefits"><li>Clear approval steps</li><li>Durable run history</li><li>Auditable decisions</li></ul>
+        <h1>Your work stays in view.</h1>
+        <p>Set rules for your AI, review sensitive steps, and follow the outcome.</p>
+        <ol class="auth-journey"><li>Set rules</li><li>Review actions</li><li>See results</li></ol>
       </div>
-      <div class="auth-footer">AgentKernel / Local reference implementation</div>
+      <div class="auth-footer"><span>Private workspace access</span><button class="motion-control" data-motion-control type="button">Pause motion</button></div>
     </section>
     <main class="auth-pane" aria-label="Account access">
       <div class="auth-top"><button class="icon-button" data-action="theme" aria-label="Toggle color theme" title="Toggle color theme">Theme</button></div>
       <div class="auth-card">
         <noscript><p class="form-error">JavaScript is required for secure workspace access.</p></noscript>
         <h2 id="auth-title">Sign in</h2>
-        <p id="auth-subtitle" class="muted">Connect to your organization’s control plane.</p>
+        <p id="auth-subtitle" class="muted">Enter the workspace name and credentials your team uses.</p>
         <div class="auth-tabs" aria-label="Authentication method">
           <button id="login-mode" type="button" data-action="auth-mode" data-mode="login" class="selected">Sign in</button>
           <button id="register-mode" type="button" data-action="auth-mode" data-mode="register">Create workspace</button>
         </div>
         <form id="auth-form" method="post" action="/api/v1/auth/login">
-          <label for="organization">Organization</label><input id="organization" name="organization" required autocomplete="organization" placeholder="your-organization">
-          <label for="username">Username</label><input id="username" name="username" required autocomplete="username" placeholder="your-username">
+          <label for="organization">Workspace name</label><input id="organization" name="organization" required autocomplete="organization" placeholder="e.g. Acme Operations">
+          <label for="username">Username</label><input id="username" name="username" required autocomplete="username" >
           <label for="password">Password</label><input id="password" name="password" type="password" required minlength="10" autocomplete="current-password" placeholder="Enter password">
           <div class="form-error" id="auth-error" role="alert" hidden></div>
           <button class="primary auth-submit" type="submit" id="auth-submit">Sign in</button>
         </form>
         <button type="button" data-action="join">Accept invitation</button>
         <a class="sso-link" href="/api/v1/auth/oidc/start">Continue with single sign-on</a>
-        <p class="form-note">New here? Create a workspace to start configuring agent capabilities and workflows.</p>
+        <p class="form-note">New here? Create a workspace to set up your team’s agents and rules.</p>
       </div>
     </main>
   </div>
 
   <div id="app-screen" class="app-shell" data-effectplane-enabled="false" data-refunds-enabled="false" hidden>
     <aside class="sidebar" id="sidebar">
-      <div class="brand"><img class="brand-mark" src="/static/brand-mark.svg" alt=""><span>Agent<span class="brand-accent">Kernel</span><small>Control plane</small></span></div>
+      <div class="sidebar-wash" aria-hidden="true"></div>
+      <div class="brand"><img class="brand-mark" src="/static/brand-mark.svg" alt=""><span>Agent<span class="brand-accent">Kernel</span><small>Workspace</small></span></div>
       <div class="workspace-card"><span class="org-avatar" id="org-avatar">A</span><div><strong id="organization-label">Organization</strong><small id="role-label">Workspace</small></div></div>
       <nav id="navigation" aria-label="Main navigation">
-        <div class="nav-section">Operate</div>
+        <div class="nav-section">Do the work</div>
         <button data-page="overview" class="nav-item active">Overview</button>
         <button data-page="agents" class="nav-item">Agents</button>
         <button data-page="workflows" class="nav-item">Workflows</button>
-        <button data-page="runs" class="nav-item">Executions</button>
+        <button data-page="runs" class="nav-item">Run history</button>
         <button data-page="refunds" class="nav-item" hidden>Refunds</button>
-        <div class="nav-section">Govern</div>
+        <div class="nav-section">Review and rules</div>
         <button data-page="approvals" class="nav-item">Approvals <span id="approval-count" class="nav-badge" hidden></span></button>
-        <button data-page="policies" class="nav-item">Policies</button>
-        <button data-page="audit" class="nav-item">Audit log</button>
-        <button data-page="effects" class="nav-item" hidden>Reconciliation</button>
-        <div class="nav-section">Infrastructure</div>
-        <button data-page="workers" class="nav-item">Workers</button>
+        <button data-page="policies" class="nav-item">Rules</button>
+        <button data-page="audit" class="nav-item">Activity log</button>
+        <button data-page="effects" class="nav-item" hidden>Unconfirmed actions</button>
+        <div class="nav-section">Workspace tools</div>
+        <button data-page="workers" class="nav-item">Run services</button>
         <button data-page="settings" class="nav-item">Settings</button>
       </nav>
       <div class="sidebar-bottom">
@@ -72,9 +76,10 @@
       </div>
     </aside>
     <main id="main" class="main" tabindex="-1">
+      <div class="workspace-sky dune-scene" aria-hidden="true"><i></i><i></i><i></i></div>
       <header class="topbar">
-        <div class="breadcrumb"><button class="icon-button menu-button" data-action="menu" aria-label="Menu" aria-expanded="false">Menu</button><span>Control plane</span><span class="crumb-separator">/</span><strong id="breadcrumb-title">Overview</strong></div>
-        <div class="top-actions"><span class="update-label" id="last-updated">Not refreshed</span><button class="icon-button" data-action="refresh" title="Refresh data" aria-label="Refresh data">Refresh</button><button class="icon-button" data-action="theme" title="Toggle color theme" aria-label="Toggle color theme">Theme</button><span class="user-avatar" id="user-avatar" title="Signed in">A</span></div>
+        <div class="breadcrumb"><button class="icon-button menu-button" data-action="menu" aria-label="Menu" aria-expanded="false">Menu</button><span>Workspace</span><span class="crumb-separator">/</span><strong id="breadcrumb-title">Overview</strong></div>
+        <div class="top-actions"><button type="button" class="icon-button workspace-motion" data-motion-control>Pause motion</button><span class="update-label" id="last-updated">Not refreshed</span><button class="icon-button" data-action="refresh" title="Refresh data" aria-label="Refresh data">Refresh</button><button class="icon-button" data-action="theme" title="Toggle color theme" aria-label="Toggle color theme">Theme</button><span class="user-avatar" id="user-avatar" title="Signed in">A</span></div>
       </header>
       <div id="page" class="page"></div>
     </main>
