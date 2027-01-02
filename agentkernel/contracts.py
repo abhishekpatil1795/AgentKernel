@@ -24,14 +24,14 @@ class AcceptInvitation(Strict):
     password: str = Field(min_length=10, max_length=128)
 
 
-Capability = Literal["model.generate", "document.inspect", "finance.record"]
+Capability = Literal["model.generate", "document.inspect", "finance.record", "mcp.inspect"]
 Provider = Literal["mock-primary", "mock-backup", "openai", "anthropic", "ollama"]
 Effect = Literal["allow", "deny", "approval"]
 
 
 class Agent(Strict):
     name: str = Field(min_length=1, max_length=100)
-    capabilities: list[Capability] = Field(max_length=3)
+    capabilities: list[Capability] = Field(max_length=4)
     providers: list[Provider] = Field(min_length=1, max_length=2)
 
     @model_validator(mode="after")
@@ -60,9 +60,32 @@ class FinanceArgs(Strict):
 ARG_TYPES: dict[str, type[Strict]] = {
     "model.generate": ModelArgs,
     "document.inspect": DocumentArgs,
+    "mcp.inspect": DocumentArgs,
     "finance.record": FinanceArgs,
 }
-COST = {"model.generate": 3, "document.inspect": 1, "finance.record": 1}
+COST = {"model.generate": 3, "document.inspect": 1, "finance.record": 1, "mcp.inspect": 1}
+
+
+class Reference(Strict):
+    step: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,50}$")
+    field: str = Field(pattern=r"^[a-z_]{1,40}$")
+
+
+# Only public scalar fields can flow into another step. Never pass raw receipts.
+OUTPUT_FIELDS = {
+    "mcp.inspect": {"word_count": int, "character_count": int, "digest": str},
+    "document.inspect": {"word_count": int, "character_count": int, "digest": str},
+    "model.generate": {"summary": str},
+    "finance.record": {"reference": str, "amount": int},
+}
+
+
+def references(args):
+    return {
+        name: Reference.model_validate(value)
+        for name, value in args.items()
+        if isinstance(value, dict)
+    }
 
 
 class Node(Strict):
@@ -73,7 +96,18 @@ class Node(Strict):
 
     @model_validator(mode="after")
     def bind(self):
-        self.args = ARG_TYPES[self.capability].model_validate(self.args).model_dump()
+        schema = ARG_TYPES[self.capability]
+        values = self.args.copy()
+        refs = references(values)
+        for name, ref in refs.items():
+            if ref.step not in self.depends_on or name not in schema.model_fields:
+                raise ValueError("Expected a declared input and direct predecessor")
+            kind = schema.model_fields[name].annotation
+            if kind not in (str, int):
+                raise ValueError("Unsupported reference type")
+            values[name] = 1 if kind is int else "x"
+        self.args = schema.model_validate(values).model_dump()
+        self.args.update({k: v.model_dump() for k, v in refs.items()})
         if len(self.depends_on) != len(set(self.depends_on)):
             raise ValueError("Duplicate dependencies")
         return self
@@ -91,6 +125,12 @@ class Workflow(Strict):
             raise ValueError("Duplicate step key")
         if any(not v <= pending.keys() for v in pending.values()):
             raise ValueError("Unknown dependency")
+        sources = {n.key: n.capability for n in self.nodes}
+        for node in self.nodes:
+            for name, ref in references(node.args).items():
+                kind = ARG_TYPES[node.capability].model_fields[name].annotation
+                if OUTPUT_FIELDS[sources[ref.step]].get(ref.field) is not kind:
+                    raise ValueError("Invalid source field or incompatible input")
         while pending:
             ready = {k for k, v in pending.items() if not v}
             if not ready:

@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from . import agents
 from .auth import Principal, owner
 from .contracts import ARG_TYPES, COST, Agent, RunRequest, Workflow
 from .postgres import PostgresStore
@@ -110,10 +111,19 @@ def create_workflow(s: Store | PostgresStore, p: Principal, data: Workflow) -> d
         return w
 
 
-def submit(s: Store | PostgresStore, p: Principal, wid: str, data: RunRequest, key: str) -> dict:
+def submit(
+    s: Store | PostgresStore,
+    p: Principal,
+    wid: str,
+    data: RunRequest,
+    key: str,
+    plan: agents.LoopRequest | None = None,
+) -> dict:
     owner(p)
     t = p.tenant_id
     signature = hash_({"workflow_id": wid, **data.model_dump()})
+    if plan:
+        signature = hash_([wid, p.user_id, plan.model_dump()])
     if not 1 <= len(key) <= 128:
         raise DomainError(400, "Idempotency-Key must contain 1–128 characters")
     with s.tx() as db:
@@ -129,6 +139,8 @@ def submit(s: Store | PostgresStore, p: Principal, wid: str, data: RunRequest, k
             and db.execute("SELECT count(*) FROM runs WHERE tenant_id=?", (t,)).fetchone()[0] >= 100
         ):
             raise DomainError(429, "Hosted demo run limit reached")
+        if plan:
+            wid = agents.workflow(db, t, wid, plan)
         w = row(db, "SELECT * FROM workflows WHERE tenant_id=? AND id=?", (t, wid))
         active = db.execute(
             "SELECT count(*) FROM runs WHERE tenant_id=? AND status NOT IN ('COMPLETED','FAILED','CANCELLED')",
@@ -154,7 +166,16 @@ def submit(s: Store | PostgresStore, p: Principal, wid: str, data: RunRequest, k
                 data.priority,
             ),
         )
+        if plan:
+            agents.start(db, t, rid, plan, now, p)
+        elif not json.loads(w["nodes"]):
+            raise DomainError(422, "Use the agent submission endpoint")
         for n in json.loads(w["nodes"]):
+            if agents.references(n["args"]):
+                db.execute(
+                    "INSERT INTO deferred_steps VALUES(?,?,?,?)", (t, rid, n["key"], canonical(n))
+                )
+                continue
             digest = hash_(
                 {
                     "tenant": t,
@@ -283,6 +304,11 @@ def release(db, st: sqlite3.Row, settled: int = 0) -> None:
 def refresh(db, t: str, rid: str) -> None:
     run = row(db, "SELECT status FROM runs WHERE tenant_id=? AND id=?", (t, rid))
     if run["status"] in TERMINAL:
+        return
+    try:
+        agents.ready(db, t, rid)
+    except (ValueError, KeyError, TypeError):
+        stop_run(db, t, rid, "FAILED", "Invalid predecessor result")
         return
     states = {
         r["status"]
@@ -485,6 +511,7 @@ class Claim:
     worker_id: str
     fence: int
     lease_until: float
+    planning: bool = False
 
 
 def reap(db, now: float, *, effectplane_enabled: bool = False) -> None:
@@ -587,6 +614,13 @@ def claim(s: Store | PostgresStore, worker_id: str, lease_seconds: float = 10) -
             (worker_id, now),
         )
         reap(db, now, effectplane_enabled=getattr(s, "hosted", False))
+        for expired in db.execute(
+            """SELECT l.tenant_id,l.run_id FROM agent_loops l JOIN runs r
+          ON r.tenant_id=l.tenant_id AND r.id=l.run_id WHERE l.deadline<=?
+          AND r.status NOT IN ('FAILED','CANCELLED','COMPLETED')""",
+            (now,),
+        ).fetchall():
+            stop_run(db, expired[0], expired[1], "FAILED", "Agent deadline exceeded")
         candidates = db.execute("""SELECT s.tenant_id,s.run_id,s.key FROM steps s JOIN runs r ON r.tenant_id=s.tenant_id AND r.id=s.run_id
           WHERE s.status='QUEUED' AND r.status NOT IN ('COMPLETED','FAILED','CANCELLED')
           ORDER BY r.priority DESC,r.created_at,s.rowid""").fetchall()
@@ -617,12 +651,19 @@ def claim(s: Store | PostgresStore, worker_id: str, lease_seconds: float = 10) -
                 continue
             approved = approval_current(db, st, version, now)
             active_contract = None
-            if getattr(s, "hosted", False):
+            if getattr(s, "hosted", False) and cap != "mcp.inspect":
                 active_contract = db.execute(
                     """SELECT contract_json FROM effect_contracts WHERE tenant_id=? AND status='active'
                     AND contract_json->>'tool_name'=? ORDER BY version DESC LIMIT 1""",
                     (t, cap),
                 ).fetchone()
+            try:
+                loop = agents.current(db, t, r)
+                if loop and active_contract:
+                    raise ValueError("External tool")
+            except (ValueError, KeyError):
+                stop_run(db, t, r, "FAILED", "Expired or incompatible tool", k)
+                continue
             effect_contract = None
             if active_contract:
                 from .effectplane.contracts import EffectContract
@@ -744,8 +785,41 @@ def claim(s: Store | PostgresStore, worker_id: str, lease_seconds: float = 10) -
                 worker_id,
                 fence,
                 expiry,
+                bool(loop),
             )
         return None
+
+
+def authorize_local_call(store, task: Claim) -> bool:
+    """Recheck current permissions and the lease before a planner or MCP call."""
+    if not task.planning and task.capability != "mcp.inspect":
+        return True
+    with store.tx() as db:
+        t, r, key = task.tenant_id, task.run_id, task.key
+        step = step_context(db, t, r, key)
+        now = time.time()
+        if (
+            step["status"] != "RUNNING"
+            or step["worker_id"] != task.worker_id
+            or step["fence"] != task.fence
+            or step["lease_until"] <= now
+            or step["run_status"] in TERMINAL
+        ):
+            return False
+        effect, version = policy(db, t, step["capability"])
+        try:
+            agents.current(db, t, r)
+        except (ValueError, KeyError):
+            stop_run(db, t, r, "FAILED", "Expired or incompatible tool", key)
+            return False
+        if (
+            step["capability"] not in json.loads(step["capabilities"])
+            or effect == "deny"
+            or (effect == "approval" and not approval_current(db, step, version, now))
+        ):
+            stop_run(db, t, r, "FAILED", "Authorization changed before call", key)
+            return False
+        return True
 
 
 def execute(c: Claim) -> dict:
@@ -761,13 +835,19 @@ def execute(c: Claim) -> dict:
             "provider": result.provider,
             "attempted": attempted,
             "mock": result.provider.startswith("mock-"),
-            "summary": result.text if result.provider.startswith("mock-") else result.text,
+            "summary": agents.mock_plan(args["prompt"])
+            if c.planning and result.provider.startswith("mock-")
+            else result.text,
             "model": result.model,
             "input_tokens": result.input_tokens,
             "output_tokens": result.output_tokens,
             "cost_microusd": result.cost_microusd,
             "input_digest": hash_(args["prompt"]),
         }
+    if c.capability == "mcp.inspect":
+        from .local_mcp import inspect_text
+
+        return inspect_text(args)
     if c.capability == "document.inspect":
         return {
             "word_count": len(args["text"].split()),
@@ -816,6 +896,11 @@ def finish(
                 reason="authorization changed before commit",
             )
             stop_run(db, t, r, "FAILED", "Authorization expired or changed", k)
+            return False
+        try:
+            loop = agents.current(db, t, r)
+        except (ValueError, KeyError):
+            stop_run(db, t, r, "FAILED", "Expired or incompatible tool", k)
             return False
         if error:
             release(db, st)
@@ -887,6 +972,13 @@ def finish(
             result_hash=hash_(result),
             **usage,
         )
+        if loop:
+            try:
+                agents.advance(db, t, r, st, result, loop)
+            except (ValueError, KeyError, TypeError, RecursionError):
+                audit(db, t, "agent.stopped", r, step=k)
+                stop_run(db, t, r, "FAILED", "Invalid proposal or execution limit")
+                return True
         refresh(db, t, r)
         return True
 

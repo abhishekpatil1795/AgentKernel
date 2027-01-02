@@ -25,6 +25,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .agents import LoopRequest, Preference, memory, registry, remember
 from .auth import (
     Principal,
     accept_invitation,
@@ -653,6 +654,32 @@ def create_app(
         idempotency_key: str = Header(alias="Idempotency-Key"),
     ):
         return submit(s, p, wid, data, idempotency_key)
+
+    @app.get(prefix + "/memory")
+    def read_preference(p: Principal = P):
+        with s.read() as db:
+            return memory(db, p)
+
+    @app.put(prefix + "/memory")
+    def save_preference(data: Preference, p: Principal = P):
+        return remember(s, p, data)
+
+    @app.delete(prefix + "/memory")
+    def forget_preference(p: Principal = P):
+        return remember(s, p)
+
+    @app.get(prefix + "/tools")
+    def tool_registry(p: Principal = P):
+        return registry()
+
+    @app.post(prefix + "/agents/{agent_id}/runs", status_code=201)
+    def start_agent(
+        agent_id: str,
+        data: LoopRequest,
+        p: Principal = P,
+        idempotency_key: str = Header(alias="Idempotency-Key"),
+    ):
+        return submit(s, p, agent_id, RunRequest(budget=data.budget), idempotency_key, data)
 
     @app.get(prefix + "/runs")
     def runs(p: Principal = P):

@@ -14,7 +14,7 @@ from contextlib import contextmanager
 
 import psycopg
 
-from .kernel import claim, execute, finish, renew_lease
+from .kernel import authorize_local_call, claim, execute, finish, renew_lease
 from .store import Store, id_
 
 
@@ -83,7 +83,9 @@ def work(
                 if delay:
                     time.sleep(delay)
                 with heartbeat(store, c, lease):
-                    if effect_runtime is not None and effect_runtime.dispatch_claim(c):
+                    if not authorize_local_call(store, c):
+                        pass
+                    elif effect_runtime is not None and effect_runtime.dispatch_claim(c):
                         pass
                     else:
                         try:

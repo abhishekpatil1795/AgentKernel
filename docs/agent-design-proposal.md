@@ -1,6 +1,6 @@
-# Phase 4 proposal for approval
+# Phase 4 design
 
-This design is pending owner approval. It introduces no executable tools.
+The initial implementation uses the built-in versioned registry, the existing policy and lease scheduler, and an in-process read-only MCP inspector. It supports a typed response-style preference with expiry and per-run opt-in. External agent effects and remote MCP require separate reviewed integration.
 
 ## Request and trust boundary
 
@@ -19,6 +19,6 @@ An authenticated caller starts a run against an immutable agent version with a g
 
 Use fake models and test providers. Exercise malformed proposals, indirect instructions in data, cross-tenant references, stale approvals, concurrent budget reservations, cancellation, worker death on both sides of dispatch, repeated proposals, MCP schema drift and memory expiry. Require an audit event for each decision and verify that replay performs zero provider calls.
 
-## Decision requested
+## Future integration
 
-Approve the bounded registry and typed data flow first, followed by read-only MCP and opt-in memory under the same policy gates. Any expansion to write-capable MCP tools requires a reviewed contract with lookup and recovery semantics.
+Remote MCP or write-capable agent tools require reviewed transport, data-access, lookup and recovery contracts before deployment.

@@ -128,3 +128,19 @@ CREATE TABLE IF NOT EXISTS enrolled_approvers (
  tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
  PRIMARY KEY(tenant_id,user_id), FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
 );
+
+CREATE TABLE IF NOT EXISTS agent_loops (
+ tenant_id TEXT NOT NULL, run_id TEXT NOT NULL, config TEXT NOT NULL,
+ deadline DOUBLE PRECISION NOT NULL, manifest TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,run_id), FOREIGN KEY(tenant_id,run_id) REFERENCES runs(tenant_id,id)
+);
+CREATE TABLE IF NOT EXISTS deferred_steps (
+ tenant_id TEXT NOT NULL, run_id TEXT NOT NULL, step_key TEXT NOT NULL, template TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,run_id,step_key), FOREIGN KEY(tenant_id,run_id) REFERENCES runs(tenant_id,id)
+);
+
+CREATE TABLE IF NOT EXISTS agent_memory (
+ tenant_id TEXT NOT NULL,user_id TEXT NOT NULL,style TEXT NOT NULL,
+ expires_at DOUBLE PRECISION NOT NULL,source TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,user_id), FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
+);

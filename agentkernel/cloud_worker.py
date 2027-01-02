@@ -4,13 +4,15 @@ import logging
 import threading
 import time
 
-from .kernel import claim, execute, finish
+from .kernel import authorize_local_call, claim, execute, finish
 from .store import id_
 from .worker import PROVIDER_LEASE, heartbeat
 
 
 def process_claim(store, task, effect_runtime=None):
     """Run one claimed task, using an active tenant contract when present."""
+    if not authorize_local_call(store, task):
+        return
     if effect_runtime is not None and effect_runtime.dispatch_claim(task):
         return
     try:

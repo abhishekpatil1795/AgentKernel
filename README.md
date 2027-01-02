@@ -65,6 +65,16 @@ python -m agentkernel.worker --id worker-a
 
 The API and workers use `data/agentkernel.db` by default. They must run from the same project directory and share the same database path. The API binds to localhost for development.
 
+## Bounded agent runs
+
+Use `GET /api/v1/tools` to inspect the registry. An owner submits a goal, tool names and a credit budget to `POST /api/v1/agents/{agent_id}/runs` with an idempotency key. Include `model.generate` and the requested tool capabilities in the agent version and configure tenant policies for each. Track, approve, cancel and replay execution through the existing run and approval endpoints.
+
+The loop defaults to eight model turns and a 120-second scheduling deadline, including time spent waiting for approval. A provider call already in progress follows its provider timeout. A goal sent to a configured model provider should contain only data approved for that provider. The published tools run locally, including simulated finance recording and a read-only MCP inspector with a pinned in-process transport. Agent runs do not dispatch through external EffectPlane bindings.
+
+Workflow arguments can reference a direct predecessor with `{"step":"inspect","field":"word_count"}`. Only declared scalar outputs with compatible types are eligible. The worker resolves them before creating an approval or claiming the dependent step.
+
+Interactive callers can save an expiring response-style preference through `PUT /api/v1/memory` with `{"style":"concise","ttl_seconds":86400}`. Opt in per run with `"use_memory":true`. Delete the preference with `DELETE /api/v1/memory` and an empty JSON body. Existing run records retain their original prompt for replay.
+
 ## EffectPlane Phase 4 extensions
 
 The offline OpenAPI drafter reads explicit `x-effectplane-*` extensions and returns contracts with `status="draft"`. It makes no model or network calls and cannot activate a contract. A person must review and approve a contract before runtime use.

@@ -132,6 +132,8 @@ class WorkflowEffectRuntime:
         return EffectReconciler(self.ledger, self.ledger.get_contract, self.external_adapter)
 
     def dispatch_claim(self, task: Claim) -> bool:
+        if task.planning or task.capability == "mcp.inspect":
+            return False
         contract = self.ledger.active_contract_for_tool(task.tenant_id, task.capability)
         if contract is None:
             return False
