@@ -1,31 +1,9 @@
-# Stripe test webhook verification
+# Tenant webhook configuration
 
-The API accepts Stripe events only after validating the `Stripe-Signature`
-timestamp and v1 HMAC with `STRIPE_WEBHOOK_SECRET`. The event ID and type are
-stored in PostgreSQL with a unique event ID. Replayed deliveries are acknowledged
-with `duplicate: true`; webhook payloads are not persisted. Refund completion is
-still decided by the EffectPlane result and reconciliation path.
+Provide separate JSON objects in `STRIPE_WEBHOOK_SECRETS` and `EFFECTPLANE_WEBHOOK_SECRETS`, mapping each tenant ID to its own signing secret. Use unique secrets for each tenant and protocol. Keep values in the deployment secret store. Missing entries fail closed.
 
-## Local test-mode listener
+Stripe test deliveries go to `POST /api/v1/stripe/webhook`. Configure separate test destinations for tenant keys. Only the matching destination can authenticate an event. Shared Stripe accounts require upstream isolation or filtering to avoid unrelated deliveries. PaymentIntent metadata must include `agentkernel_tenant`. The adapter writes that ID and `agentkernel_request` to the refund. Signed refund.created, refund.updated and refund.failed events require test mode, a recognized status and a signature within five minutes. Only a matching successful refund can confirm an uncertain ledger entry. Polling resolves other outcomes. Event IDs are deduplicated per tenant.
 
-1. Set `STRIPE_SECRET_KEY` to a test key beginning with `sk_test_` in the ignored
-   local `.env` file. Never use `stripe listen --live`.
-2. Start `stripe listen --forward-to localhost:8000/api/v1/stripe/webhook` and
-   pass its printed `whsec_...` value as `STRIPE_WEBHOOK_SECRET` to the API
-   process. Recreate the API after changing this variable.
-3. Run `stripe trigger refund.created`. Check the listener reports a successful
-   HTTP 200 delivery and query `stripe_webhook_events` for the receipt.
-4. To verify rejection and replay handling without sharing a signing secret,
-   run `python -m unittest tests.test_refunds_postgres.RefundPostgresTests.test_stripe_webhook_signature_and_duplicate_delivery`.
+Generic test payment deliveries use `POST /api/v1/effectplane/webhooks`. Send a JSON object with tenant_id, intent_id, webhook_id, integer Unix timestamp, event payment.confirmed, status CONFIRMED and digest equal to the canonical intent payload digest. Supply the lowercase hexadecimal HMAC-SHA256 over the raw body as X-EffectPlane-Signature. The API requires a five-minute window and a payments.create operation. Stripe refund intents are excluded.
 
-Stripe CLI and event fixtures use the test account only. CLI verification also
-requires network access to Stripe and a valid test account key.
-
-## Current local test session
-
-On 2027-01-01, the CLI listener was started in test mode and its generated
-signing secret was saved only in the ignored local `.env`; the API was recreated
-with that value. `stripe trigger refund.created` then succeeded and PostgreSQL
-recorded the event. Keep the local listener running for that generated secret to
-remain useful. Restarting the listener may create a new secret; update `.env`
-and recreate the API again. No webhook secret is committed or printed.
+Invalid signatures return 401. A duplicate verified delivery returns a success acknowledgement. Monitor CHECKING and ESCALATED requests, compare provider evidence against tenant, payment and amount, and retain the original idempotency key. Never use a live Stripe credential.

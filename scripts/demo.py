@@ -53,7 +53,10 @@ def main():
                 creds={"organization":"Demo Enterprise","username":"owner","password":pw}
                 owner=request("POST","/auth/register",json=creds)["token"]
                 reviewer_pw=secrets.token_urlsafe(16)
-                request("POST","/members",owner,json={"username":"reviewer","password":reviewer_pw})
+                invitation=request("POST","/members",owner,json={"username":"reviewer"})
+                env.pop("DATABASE_URL",None)
+                code=subprocess.check_output([sys.executable,"-m","agentkernel.invite",invitation["id"]],env=env,text=True).strip()
+                request("POST","/auth/accept",json={"invitation":code,"password":reviewer_pw})
                 approver=request("POST","/auth/login",json={**creds,"username":"reviewer","password":reviewer_pw})["token"]
                 other=request("POST","/auth/register",json={**creds,"organization":"Other Enterprise"})["token"]
                 agent=request("POST","/agents",owner,json={"name":"Invoice security","capabilities":["document.inspect","model.generate","finance.record"],"providers":["mock-primary","mock-backup"]})

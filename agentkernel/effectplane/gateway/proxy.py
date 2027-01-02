@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from ..contracts import EffectContract
 from ..dispatcher import DispatchResult, EffectAdapter, EffectDispatcher
@@ -37,7 +37,9 @@ class EffectGateway:
         if not request.tenant_id or not request.run_id or not request.node_id:
             raise ValueError("Gateway requests require explicit tenant, run, and node scope")
         if request.contract.tool_name == "" or request.fencing_token < 1:
-            raise ValueError("Gateway requires a registered tool contract and positive worker fence")
+            raise ValueError(
+                "Gateway requires a registered tool contract and positive worker fence"
+            )
         return self.dispatcher.dispatch(
             tenant_id=request.tenant_id,
             run_id=request.run_id,

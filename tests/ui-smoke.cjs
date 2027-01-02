@@ -77,6 +77,10 @@ const context = vm.createContext({
   organization,
   ownerPassword,
   approverPassword,
+  issueInvitation: reference => require("node:child_process").execFileSync(
+    process.env.TEST_PYTHON || "python", ["-m","agentkernel.invite",reference],
+    {encoding:"utf8",env:{...process.env,DATABASE_URL:""}}
+  ).trim(),
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms))
 });
 const dashboard = fs.readFileSync(path.resolve(__dirname, "../agentkernel/static/app.js"), "utf8");
@@ -123,7 +127,10 @@ async function main() {
     assert.ok($("#page").innerHTML.includes("Waiting for approval"));
     assert.ok($("#page").innerHTML.includes("Synthetic invoice review"));
     memberNew();
-    await submitDialog({ username: "smoke-approver", password: approverPassword });
+    await submitDialog({ username: "smoke-approver" });
+    const reference = $("#dialog-body").innerHTML.match(/<code>([a-f0-9]+)</)[1];
+    await api("/auth/accept", {method:"POST", auth:false,
+      body:{invitation:issueInvitation(reference),password:approverPassword}});
     const approver = await api("/auth/login", {
       method: "POST", auth: false,
       body: { organization, username: "smoke-approver", password: approverPassword }

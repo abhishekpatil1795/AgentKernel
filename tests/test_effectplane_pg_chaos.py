@@ -123,6 +123,39 @@ class EffectPlaneChaosPostgresTests(unittest.TestCase):
     def reconciler(self, contract):
         return EffectReconciler(self.ledger, ContractRegistry([contract]), self.adapter)
 
+    def test_invalid_payment_evidence(self):
+        import hmac
+        contract = self.contract()
+        result = self.start(contract,"awaiting",lost=True)
+        recovery = self.reconciler(contract)
+        for name,status,age in [("payment.failed","FAILED",0),("payment.confirmed","PENDING",0),("payment.confirmed","CONFIRMED",301)]:
+            raw=json.dumps({"tenant_id":"tenant-a","event":name,"timestamp":int(self.clock.now().timestamp())-age,
+                            "payment":{"status":status,"client_ref":"awaiting","amount":7}}).encode()
+            secret=self.app.state.webhook_secret
+            signature=hmac.digest(secret,raw,"sha256").hex()
+            accepted=recovery.ingest_webhook(tenant_id="tenant-a",intent_id=result.intent_id,webhook_id="example",body=raw,signature=signature,secret=secret)
+            self.assertFalse(accepted)
+        self.assertEqual(self.ledger.get_intent("tenant-a",result.intent_id)["outcome_state"],"INDETERMINATE")
+
+    def test_harden_cancel_pending(self):
+        from agentkernel.kernel import cancel
+        from agentkernel.auth import Principal
+        from agentkernel.store import DomainError
+        self.start(self.contract(),"pending",lost=True)
+        with self.assertRaises(DomainError):
+            cancel(self.store,Principal("tenant-a","owner","owner"),"run")
+        with self.store.read() as db:
+            self.assertEqual(db.execute("SELECT reserved FROM tenants WHERE id='tenant-a'").fetchone()[0],7)
+
+    def test_harden_missing_adapter(self):
+        from agentkernel.effectplane.runtime import BlockedAdapter
+        contract = self.contract(lookup=False)
+        result = self.start(contract,"no-route",lost=True)
+        self.clock.advance(3)
+        recovery = EffectReconciler(self.ledger, ContractRegistry([contract]), BlockedAdapter())
+        self.assertEqual(recovery.reconcile_once("tenant-a","recovery").action,"escalated")
+        self.assertEqual(self.ledger.get_intent("tenant-a",result.intent_id)["outcome_state"],"INDETERMINATE")
+
     def test_lost_response_after_commit_uses_lookup_without_duplicate(self):
         contract = self.contract()
         result = self.start(contract, "lost", lost=True)

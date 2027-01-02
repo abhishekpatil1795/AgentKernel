@@ -14,12 +14,20 @@ services:
       retries: 20
   api:
     build: .
-    command: ["uvicorn", "agentkernel.postgres_app:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "--no-proxy-headers", "agentkernel.postgres_app:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY:-}
       DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       AGENTKERNEL_EXTERNAL_WORKERS: "true"
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
-      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      REFUND_MAX_AMOUNT_CENTS: ${REFUND_MAX_AMOUNT_CENTS:-50000}
+      REFUND_WINDOW_DAYS: ${REFUND_WINDOW_DAYS:-30}
+      REFUND_APPROVAL_AMOUNT_CENTS: ${REFUND_APPROVAL_AMOUNT_CENTS:-10000}
+      REFUND_DAILY_LIMIT_CENTS: ${REFUND_DAILY_LIMIT_CENTS:-100000}
+      REFUND_MODEL_PROVIDERS: ${REFUND_MODEL_PROVIDERS:-mock-primary}
+      STRIPE_WEBHOOK_SECRETS: ${STRIPE_WEBHOOK_SECRETS:-}
+      EFFECTPLANE_WEBHOOK_SECRETS: ${EFFECTPLANE_WEBHOOK_SECRETS:-}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct}
       OIDC_ISSUER: http://localhost:8081/realms/agentkernel
@@ -41,9 +49,16 @@ services:
     build: .
     command: ["python", "-m", "agentkernel.worker", "--poll", "1"]
     environment:
+      AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY:-}
       DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      REFUND_MAX_AMOUNT_CENTS: ${REFUND_MAX_AMOUNT_CENTS:-50000}
+      REFUND_WINDOW_DAYS: ${REFUND_WINDOW_DAYS:-30}
+      REFUND_APPROVAL_AMOUNT_CENTS: ${REFUND_APPROVAL_AMOUNT_CENTS:-10000}
+      REFUND_DAILY_LIMIT_CENTS: ${REFUND_DAILY_LIMIT_CENTS:-100000}
+      REFUND_MODEL_PROVIDERS: ${REFUND_MODEL_PROVIDERS:-mock-primary}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
@@ -53,7 +68,14 @@ services:
     build: .
     command: ["python", "-m", "agentkernel.reconciler_service"]
     environment:
+      AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY:-}
       DATABASE_URL: postgresql://agentkernel:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/agentkernel
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      REFUND_MAX_AMOUNT_CENTS: ${REFUND_MAX_AMOUNT_CENTS:-50000}
+      REFUND_WINDOW_DAYS: ${REFUND_WINDOW_DAYS:-30}
+      REFUND_APPROVAL_AMOUNT_CENTS: ${REFUND_APPROVAL_AMOUNT_CENTS:-10000}
+      REFUND_DAILY_LIMIT_CENTS: ${REFUND_DAILY_LIMIT_CENTS:-100000}
+      REFUND_MODEL_PROVIDERS: ${REFUND_MODEL_PROVIDERS:-mock-primary}
       RECONCILE_POLL_SECONDS: "2"
     depends_on:
       api: { condition: service_healthy }

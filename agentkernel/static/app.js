@@ -28,14 +28,6 @@ const policyDrafts = new Map();
 
 function readSession() {
   try {
-    const marker = "#agentkernel_session=";
-    if (location.hash.startsWith(marker)) {
-      const hex = location.hash.slice(marker.length);
-      const bytes = new Uint8Array(hex.match(/.{1,2}/g).map(pair => parseInt(pair,16)));
-      const handoff = JSON.parse(new TextDecoder().decode(bytes));
-      history.replaceState(null,"",location.pathname+location.search);
-      if (handoff && typeof handoff.token === "string") sessionStorage.setItem("agentkernel-session",JSON.stringify(handoff));
-    }
     const saved = JSON.parse(sessionStorage.getItem("agentkernel-session") || "null");
     return saved && typeof saved.token === "string" ? saved : null;
   } catch { return null; }
@@ -180,9 +172,9 @@ function signOut() {
 async function logout() {
   const token = session?.token;
   signOut();
-  if (!token) return;
+
   try {
-    await api("/auth/logout", { method:"POST", body:{}, auth:false, headers:{Authorization:"Bearer " + token} });
+    await api("/auth/logout", { method:"POST", body:{}, auth:false, headers:token ? {Authorization:"Bearer " + token} : {} });
   } catch (error) {
     if (error.status !== 401) toast("Signed out locally, but server revocation failed. Your old token may remain valid until expiry.", true);
   }
@@ -589,11 +581,11 @@ function budgetEdit() {
     async data => { await api("/budgets", { method:"PUT", body:{ limit:Number(data.get("limit")) } }); closeDialog(); toast("Budget limit updated"); refresh(); });
 }
 function memberNew() {
-  formDialog("Create approver account", "The member will sign in using this organization, username and password. Use a unique password at least 10 characters long.",
-    input("Username", "username", { autocomplete:"off" }) + input("Password", "password", { type:"password", minlength:10, autocomplete:"new-password" }), "Create approver",
+  formDialog("Invite approver", "An independent administrator verifies the recipient and delivers their code.",
+    input("Username", "username", {autocomplete:"off"}), "Invite approver",
     async data => {
-      await api("/members", { method:"POST", body:Object.fromEntries(data) });
-      closeDialog(); toast("Approver created. Sign in separately using the new account.");
+      const result = await api("/members", {method:"POST", body:Object.fromEntries(data)});
+      openDialog("Invitation requested", "<p>Give this reference to your administrator</p><code>"+e(result.id)+"</code>");
     });
 }
 function demo() {
@@ -750,6 +742,14 @@ async function handle(event) {
         break;
       }
       case "budget-edit": budgetEdit(); break;
+      case "join":
+        formDialog("Accept invitation", "Use the code from your administrator.",
+          input("Invitation code","invitation",{autocomplete:"off"})+input("Your password","password",{type:"password",minlength:10,autocomplete:"new-password"}),
+          "Join workspace", async data => {
+            await api("/auth/accept",{method:"POST",auth:false,body:Object.fromEntries(data)});
+            closeDialog(); toast("Account created. Sign in with your new password.");
+          });
+        break;
       case "member-new": memberNew(); break;
       case "demo": demo(); break;
       case "audit-detail": auditDetail(id); break;
@@ -807,4 +807,9 @@ setAuthMode("login");
 if (!EFFECTPLANE_ENABLED) $("[data-page='effects']").hidden = true;
 if (!REFUNDS_ENABLED) $("[data-page='refunds']").hidden = true;
 if (session) showApp();
+else if (typeof window !== "undefined" && window.location) {
+  api("/auth/session", {auth:false}).then(identity => {
+    if (!session) { session=identity; showApp(); }
+  }).catch(error => { if (error.status !== 401) toast(error.message,true); });
+}
 setInterval(() => refresh({ background:true }), 10000);

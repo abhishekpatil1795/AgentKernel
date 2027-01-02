@@ -6,22 +6,70 @@ from datetime import datetime
 
 from .contracts import DispatchPhase, EffectContract, OutcomeState
 
-
 _PHASE_EDGES: dict[DispatchPhase, frozenset[DispatchPhase]] = {
-    DispatchPhase.PLANNED: frozenset({DispatchPhase.AWAITING_APPROVAL, DispatchPhase.DISPATCHED, DispatchPhase.FINALIZED}),
+    DispatchPhase.PLANNED: frozenset(
+        {
+            DispatchPhase.AWAITING_APPROVAL,
+            DispatchPhase.DISPATCHED,
+            DispatchPhase.FINALIZED,
+        }
+    ),
     DispatchPhase.AWAITING_APPROVAL: frozenset({DispatchPhase.DISPATCHED, DispatchPhase.FINALIZED}),
-    DispatchPhase.DISPATCHED: frozenset({DispatchPhase.RECONCILING, DispatchPhase.COMPENSATING, DispatchPhase.ESCALATED, DispatchPhase.FINALIZED}),
-    DispatchPhase.RECONCILING: frozenset({DispatchPhase.DISPATCHED, DispatchPhase.RECONCILING, DispatchPhase.COMPENSATING, DispatchPhase.ESCALATED, DispatchPhase.FINALIZED}),
-    DispatchPhase.COMPENSATING: frozenset({DispatchPhase.COMPENSATING, DispatchPhase.RECONCILING, DispatchPhase.ESCALATED, DispatchPhase.FINALIZED}),
-    DispatchPhase.ESCALATED: frozenset({DispatchPhase.RECONCILING, DispatchPhase.COMPENSATING, DispatchPhase.FINALIZED}),
+    DispatchPhase.DISPATCHED: frozenset(
+        {
+            DispatchPhase.RECONCILING,
+            DispatchPhase.COMPENSATING,
+            DispatchPhase.ESCALATED,
+            DispatchPhase.FINALIZED,
+        }
+    ),
+    DispatchPhase.RECONCILING: frozenset(
+        {
+            DispatchPhase.DISPATCHED,
+            DispatchPhase.RECONCILING,
+            DispatchPhase.COMPENSATING,
+            DispatchPhase.ESCALATED,
+            DispatchPhase.FINALIZED,
+        }
+    ),
+    DispatchPhase.COMPENSATING: frozenset(
+        {
+            DispatchPhase.COMPENSATING,
+            DispatchPhase.RECONCILING,
+            DispatchPhase.ESCALATED,
+            DispatchPhase.FINALIZED,
+        }
+    ),
+    DispatchPhase.ESCALATED: frozenset(
+        {DispatchPhase.RECONCILING, DispatchPhase.COMPENSATING, DispatchPhase.FINALIZED}
+    ),
     DispatchPhase.FINALIZED: frozenset(),
 }
 _OUTCOME_EDGES: dict[OutcomeState, frozenset[OutcomeState]] = {
-    OutcomeState.NOT_DISPATCHED: frozenset({OutcomeState.NOT_DISPATCHED, OutcomeState.REJECTED_NO_EFFECT, OutcomeState.INDETERMINATE}),
+    OutcomeState.NOT_DISPATCHED: frozenset(
+        {
+            OutcomeState.NOT_DISPATCHED,
+            OutcomeState.REJECTED_NO_EFFECT,
+            OutcomeState.INDETERMINATE,
+        }
+    ),
     OutcomeState.REJECTED_NO_EFFECT: frozenset({OutcomeState.REJECTED_NO_EFFECT}),
-    OutcomeState.INDETERMINATE: frozenset({OutcomeState.INDETERMINATE, OutcomeState.REJECTED_NO_EFFECT, OutcomeState.CONFIRMED, OutcomeState.PARTIAL_OR_CONFLICT}),
+    OutcomeState.INDETERMINATE: frozenset(
+        {
+            OutcomeState.INDETERMINATE,
+            OutcomeState.REJECTED_NO_EFFECT,
+            OutcomeState.CONFIRMED,
+            OutcomeState.PARTIAL_OR_CONFLICT,
+        }
+    ),
     OutcomeState.CONFIRMED: frozenset({OutcomeState.CONFIRMED}),
-    OutcomeState.PARTIAL_OR_CONFLICT: frozenset({OutcomeState.PARTIAL_OR_CONFLICT, OutcomeState.REJECTED_NO_EFFECT, OutcomeState.CONFIRMED}),
+    OutcomeState.PARTIAL_OR_CONFLICT: frozenset(
+        {
+            OutcomeState.PARTIAL_OR_CONFLICT,
+            OutcomeState.REJECTED_NO_EFFECT,
+            OutcomeState.CONFIRMED,
+        }
+    ),
 }
 
 
@@ -46,13 +94,25 @@ def validate_transition(
         raise ValueError(f"Illegal outcome transition: {current_outcome} -> {next_outcome}")
     if current_phase == DispatchPhase.FINALIZED:
         raise ValueError("FINALIZED is terminal")
-    if current_phase in {
-        DispatchPhase.DISPATCHED,
-        DispatchPhase.RECONCILING,
-        DispatchPhase.COMPENSATING,
-    } and next_outcome == OutcomeState.NOT_DISPATCHED:
+    if (
+        current_phase
+        in {
+            DispatchPhase.DISPATCHED,
+            DispatchPhase.RECONCILING,
+            DispatchPhase.COMPENSATING,
+        }
+        and next_outcome == OutcomeState.NOT_DISPATCHED
+    ):
         raise ValueError("A dispatched intent cannot retain NOT_DISPATCHED outcome")
-    if next_phase in {DispatchPhase.DISPATCHED, DispatchPhase.RECONCILING, DispatchPhase.COMPENSATING} and next_outcome == OutcomeState.NOT_DISPATCHED:
+    if (
+        next_phase
+        in {
+            DispatchPhase.DISPATCHED,
+            DispatchPhase.RECONCILING,
+            DispatchPhase.COMPENSATING,
+        }
+        and next_outcome == OutcomeState.NOT_DISPATCHED
+    ):
         raise ValueError(f"{next_phase} requires an outcome that crossed the dispatch boundary")
     if next_phase == DispatchPhase.FINALIZED and next_outcome == OutcomeState.INDETERMINATE:
         raise ValueError("An indeterminate intent must reconcile or escalate before finalization")
@@ -80,11 +140,21 @@ def must_reconcile(
     now: datetime,
     idempotency_expires_at: datetime | None,
 ) -> bool:
-    return outcome == OutcomeState.INDETERMINATE and not can_retry_blind(contract, now, idempotency_expires_at)
+    return outcome == OutcomeState.INDETERMINATE and not can_retry_blind(
+        contract, now, idempotency_expires_at
+    )
 
 
-def can_compensate(contract: EffectContract, outcome: OutcomeState, *, live_precondition_matches: bool | None) -> bool:
-    if contract.effect_class.value != "REVERSIBLE_VIA_COMPENSATION" or not contract.compensate_handler:
+def can_compensate(
+    contract: EffectContract,
+    outcome: OutcomeState,
+    *,
+    live_precondition_matches: bool | None,
+) -> bool:
+    if (
+        contract.effect_class.value != "REVERSIBLE_VIA_COMPENSATION"
+        or not contract.compensate_handler
+    ):
         return False
     if outcome != OutcomeState.CONFIRMED:
         return False

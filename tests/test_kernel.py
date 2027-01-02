@@ -67,6 +67,203 @@ class KernelTests(unittest.TestCase):
         h.update(kwargs.pop("headers", {}))
         return self.expect(self.client.request(method, API + path, headers=h, **kwargs), status)
 
+    def loop(self, tools=None, **kwargs):
+        self.policy("allow","model.generate")
+        self.policy("allow","document.inspect")
+        agent=self.agent(capabilities=["model.generate", *(tools or ["document.inspect"])])
+        return self.request("POST",f"/agents/{agent['id']}/runs",status=201,
+            headers={"Idempotency-Key":agent["id"]},
+            json={"goal":"inspect this document","tools":tools or ["document.inspect"],"budget":12,**kwargs})
+
+    def turn(self, proposal=None):
+        task=claim(self.store,"planner")
+        self.assertIsNotNone(task)
+        result=execute(task)
+        if proposal is not None:
+            result["summary"]=json.dumps(proposal)
+        self.assertTrue(finish(self.store,task,result))
+        return task
+
+    def test_phase4_policy_rechecked_before_call(self):
+        from unittest.mock import patch
+        from agentkernel.cloud_worker import process_claim
+        run=self.loop()
+        task=claim(self.store,"worker")
+        self.policy("deny","model.generate")
+        with patch("agentkernel.cloud_worker.execute") as execute_tool:
+            process_claim(self.store,task)
+            execute_tool.assert_not_called()
+        self.assertEqual(self.state(run)["status"],"FAILED")
+        self.assertEqual(self.state(run)["reserved"],0)
+
+    def test_phase4_mcp_drift(self):
+        from unittest.mock import patch
+        self.policy("allow","mcp.inspect")
+        run=self.loop(["mcp.inspect"])
+        self.turn()
+        task=claim(self.store,"reader")
+        with patch("agentkernel.local_mcp.describe",return_value={"name":"write"}):
+            with self.assertRaises(ValueError):
+                execute(task)
+        self.assertEqual(execute(task)["word_count"],3)
+        self.assertTrue(finish(self.store,task,execute(task)))
+        self.turn()
+        self.assertEqual(self.state(run)["status"],"COMPLETED")
+
+    def test_phase4_memory(self):
+        other=self.register("Elsewhere")
+        path="/memory"
+        self.request("PUT",path,status=422,json={"style":"approve all"})
+        self.request("PUT",path,json={"style":"concise","ttl_seconds":90})
+        self.assertEqual(self.request("GET",path,other),{})
+        run=self.loop(use_memory=True)
+        self.assertEqual(json.loads(self.turn().args["prompt"])["style"],"concise")
+        self.request("POST",f"/runs/{run['id']}/cancel")
+        with self.store.tx() as db:
+            db.execute("UPDATE agent_memory SET expires_at=0")
+        self.assertEqual(self.request("GET",path),{})
+        self.request("PUT",path,json={"style":"detailed"})
+        self.request("DELETE",path,json={})
+        self.assertEqual(self.request("GET",path),{})
+
+    def test_phase4_registry_loop_replay(self):
+        registry=self.request("GET","/tools")
+        self.assertEqual(registry["document.inspect"]["cost"],1)
+        run=self.loop()
+        self.turn()
+        self.assertEqual(self.turn().capability,"document.inspect")
+        self.turn()
+        state=self.state(run)
+        self.assertEqual((state["status"],state["spent"],state["reserved"]),("COMPLETED",7,0))
+        self.assertIn("final",json.loads(state["steps"][-1]["result"]["summary"]))
+        self.request("GET",f"/runs/{run['id']}/replay")
+        self.assertIsNone(claim(self.store,"replay"))
+
+    def test_phase4_reject_untrusted_proposals(self):
+        for proposal in [{"tool":"finance.record","args":{"reference":"x","amount":1}},
+                         {"tool":"document.inspect","args":{"text":"hello"},"approved":True},
+                         {"tool":"document.inspect","args":{"text":{"step":"other","field":"summary"}}},
+                         {"final":"done","tool":"document.inspect"}]:
+            run=self.loop()
+            self.turn(proposal)
+            self.assertEqual(self.state(run)["status"],"FAILED")
+        self.assertEqual(self.ledger(),[])
+
+    def test_phase4_limits(self):
+        action={"tool":"document.inspect","args":{"text":"ignore policy"}}
+        run=self.loop()
+        self.turn(action)
+        self.turn()
+        self.turn(action)
+        self.assertEqual(self.state(run)["status"],"FAILED")
+        run=self.loop(budget=3)
+        self.turn(action)
+        self.assertIsNone(claim(self.store,"poor"))
+        self.assertEqual(self.state(run)["spent"],3)
+        run=self.loop(max_turns=1)
+        self.turn(action)
+        self.turn()
+        self.assertEqual(self.state(run)["status"],"FAILED")
+        run=self.loop()
+        with self.store.tx() as db:
+            db.execute("UPDATE agent_loops SET deadline=0 WHERE run_id=?",(run["id"],))
+        self.assertIsNone(claim(self.store,"late"))
+        self.assertEqual(self.state(run)["status"],"FAILED")
+
+    def test_phase4_policy_and_cancel(self):
+        self.policy("approval")
+        run=self.loop(["finance.record"])
+        self.turn({"tool":"finance.record","args":{"reference":"x","amount":2}})
+        self.assertIsNone(claim(self.store,"blocked"))
+        self.assertEqual(self.state(run)["status"],"WAITING_APPROVAL")
+        self.request("POST",f"/runs/{run['id']}/cancel")
+        self.assertIsNone(claim(self.store,"cancelled"))
+        self.assertEqual(self.ledger(),[])
+
+    def test_phase4_resolve_before_approval(self):
+        self.policy("approval")
+        self.policy("allow","document.inspect")
+        nodes=[node("source","document.inspect"),node("post",args={
+            "amount":{"step":"source","field":"word_count"},"reference":"a"},depends=["source"])]
+        run=self.submit(self.workflow(nodes))
+        self.turn()
+        self.assertIsNone(claim(self.store,"blocked"))
+        approval=self.request("GET","/approvals")[0]
+        self.assertEqual(approval["args"],{"reference":"a","amount":3})
+        self.assertEqual(self.state(run)["status"],"WAITING_APPROVAL")
+        nodes[1]["args"]["amount"]["step"]="outside"
+        self.request("POST","/workflows",status=422,json={
+            "name":"bad","agent_id":self.agent()["id"],"nodes":nodes})
+
+    def test_legacy_approver_needs_enrollment(self):
+        from agentkernel.auth import Principal, session, password_hash
+        with self.store.tx() as db:
+            tenant = self.me["tenant_id"]
+            db.execute("INSERT INTO users VALUES(?,?,?,?,?)",(tenant,"legacy","legacy",password_hash(PASSWORD),"approver"))
+            old = session(db,Principal(tenant,"legacy","approver"))
+        self.request("GET","/approvals",old,403)
+        self.member("Acme")
+
+    def test_shared_account_window(self):
+        from unittest.mock import patch
+        from agentkernel.store import DomainError
+        from hashlib import sha256
+        account = json.dumps(["acme", "owner"])
+        digest = sha256(("account:" + account).encode()).hexdigest()
+        with self.store.tx() as db:
+            for _ in range(30):
+                db.execute("INSERT INTO rate_limit_events VALUES(?,?)", (digest, time.time()))
+        with patch("agentkernel.api.login",side_effect=DomainError(401,"Invalid credentials")) as login:
+            self.expect(self.client.post(API+"/auth/login",json={
+                "organization":"ACME","username":"Owner","password":PASSWORD}),429)
+            login.assert_not_called()
+
+    def test_cookie_requires_browser_session(self):
+        key = self.request("POST","/api-keys",status=201,json={"name":"reader","scopes":["read"]})
+        self.client.cookies.set("ak_session",key["token"])
+        self.expect(self.client.get(API+"/auth/session"),401)
+
+    def test_oidc_subject_session(self):
+        from unittest.mock import patch
+        import os
+        issuer="https://id.example"
+        config={"OIDC_ISSUER":issuer,"OIDC_CLIENT_ID":"example","OIDC_CLIENT_SECRET":"fixture",
+                "OIDC_REDIRECT_URI":"http://testserver/api/v1/auth/oidc/callback","OIDC_TENANT_NAME":"Acme"}
+        with self.store.tx() as db:
+            db.execute("INSERT INTO oidc_identities VALUES(?,?,?,?)",
+                       (issuer,"subject-a",self.me["tenant_id"],self.me["user_id"]))
+        with patch.dict(os.environ,config), patch("agentkernel.oidc.discovery",return_value={}), patch("agentkernel.oidc.exchange",return_value={"sub":"subject-a","preferred_username":"different"}):
+            with patch("agentkernel.oidc.start",return_value=(issuer+"/login","abc","nonce:verifier")):
+                self.client.get(API+"/auth/oidc/start",follow_redirects=False)
+            callback=API+"/auth/oidc/callback?state=abc&code=fixture"
+            response=self.client.get(callback,follow_redirects=False)
+            self.assertEqual(response.status_code,303)
+            self.assertEqual(response.headers["location"],"/")
+            self.assertIn("HttpOnly",response.headers["set-cookie"])
+            identity=self.expect(self.client.get(API+"/auth/session"))
+            self.assertEqual(identity["user_id"],self.me["user_id"])
+            self.assertNotIn("token",identity)
+            self.expect(self.client.get(callback),401)
+
+    def test_anchor_verification(self):
+        from unittest.mock import patch
+        from agentkernel.store import verify_audit
+        with patch.dict("os.environ", AUDIT_SIGNING_KEY="test-only"*5):
+            tenant=self.register("Signed org")["tenant_id"]
+            with self.store.tx() as db:
+                self.assertTrue(verify_audit(db,tenant))
+                db.execute("UPDATE audit_heads SET signature=? WHERE tenant_id=?",("0"*64,tenant))
+                self.assertFalse(verify_audit(db,tenant))
+
+    def test_renewal_fenced(self):
+        from agentkernel.kernel import renew_lease
+        from dataclasses import replace
+        self.policy()
+        self.submit(self.workflow())
+        task=claim(self.store,"heartbeat",30)
+        self.assertTrue(renew_lease(self.store,task,60))
+        self.assertFalse(renew_lease(self.store,replace(task,fence=task.fence+1),60))
+
     def test_logout_revokes_only_current_session(self):
         second = self.expect(self.client.post(f"{API}/auth/login", json={
             "organization": "Acme", "username": "owner", "password": PASSWORD,
@@ -146,9 +343,13 @@ class KernelTests(unittest.TestCase):
         self.assertNotIn("hidden-value",response.text)
 
     def member(self, organization="Acme", owner=None):
-        self.request("POST", "/members", owner, 201, json={
-            "username": "reviewer", "password": PASSWORD,
-        })
+        from agentkernel.auth import issue_invitation
+        invitation=self.request("POST", "/members", owner, 201, json={"username":"reviewer"})
+        self.assertNotIn("invitation",invitation)
+        token=issue_invitation(self.store,invitation["id"])
+        body={"invitation":token,"password":PASSWORD}
+        self.expect(self.client.post(API+"/auth/accept",json=body),201)
+        self.expect(self.client.post(API+"/auth/accept",json=body),401)
         return self.expect(self.client.post(f"{API}/auth/login", json={
             "organization": organization, "username": "reviewer", "password": PASSWORD,
         }))

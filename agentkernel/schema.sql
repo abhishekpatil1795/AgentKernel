@@ -95,3 +95,46 @@ CREATE TRIGGER IF NOT EXISTS flow_immutable BEFORE UPDATE ON workflows BEGIN SEL
 CREATE TRIGGER IF NOT EXISTS step_action_immutable BEFORE UPDATE OF capability,args,depends_on,digest,tenant_id,run_id,key ON steps
 BEGIN SELECT RAISE(ABORT,'immutable step action'); END;
 PRAGMA user_version=1;
+
+CREATE TABLE IF NOT EXISTS rate_limit_events (
+    digest TEXT NOT NULL,
+    occurred_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rate_limit_digest ON rate_limit_events(digest);
+CREATE INDEX IF NOT EXISTS rate_limit_expiry ON rate_limit_events(occurred_at);
+
+CREATE TABLE IF NOT EXISTS invitations (
+ id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
+ username TEXT NOT NULL, digest TEXT UNIQUE, expires_at DOUBLE PRECISION NOT NULL,
+ UNIQUE(tenant_id,username)
+);
+
+CREATE TABLE IF NOT EXISTS audit_heads (
+ tenant_id TEXT PRIMARY KEY REFERENCES tenants(id), signature TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS oidc_identities (
+ issuer TEXT NOT NULL, subject TEXT NOT NULL, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
+ PRIMARY KEY(issuer,subject), FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
+);
+
+CREATE TABLE IF NOT EXISTS enrolled_approvers (
+ tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,user_id), FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
+);
+
+CREATE TABLE IF NOT EXISTS agent_loops (
+ tenant_id TEXT NOT NULL, run_id TEXT NOT NULL, config TEXT NOT NULL,
+ deadline DOUBLE PRECISION NOT NULL, manifest TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,run_id), FOREIGN KEY(tenant_id,run_id) REFERENCES runs(tenant_id,id)
+);
+CREATE TABLE IF NOT EXISTS deferred_steps (
+ tenant_id TEXT NOT NULL, run_id TEXT NOT NULL, step_key TEXT NOT NULL, template TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,run_id,step_key), FOREIGN KEY(tenant_id,run_id) REFERENCES runs(tenant_id,id)
+);
+
+CREATE TABLE IF NOT EXISTS agent_memory (
+ tenant_id TEXT NOT NULL,user_id TEXT NOT NULL,style TEXT NOT NULL,
+ expires_at DOUBLE PRECISION NOT NULL,source TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,user_id), FOREIGN KEY(tenant_id,user_id) REFERENCES users(tenant_id,id)
+);

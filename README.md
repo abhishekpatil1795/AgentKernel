@@ -14,7 +14,7 @@ AgentKernel is a Python control plane for building and running governed AI agent
 - Applies tenant-scoped capabilities, policy checks, role-based approvals, and credit limits.
 - Records linked audit events and supports read-only run inspection.
 - Uses EffectPlane contracts and a PostgreSQL ledger to track external effect intent, receipts, idempotency windows, reconciliation, and compensation.
-- Includes a dependency-free browser dashboard and a local SQLite profile.
+- Includes a static browser dashboard and a local SQLite profile.
 
 ## How execution works
 
@@ -43,7 +43,7 @@ The [browser sandbox](https://abhishekpatil1795.github.io/AgentKernel/) is separ
 
 ### Model providers
 
-`model.generate` supports ordered `openai` and `anthropic` providers as well as local `mock-primary` / `mock-backup`. Configure `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` only in the worker environment; provider requests have a 15 second timeout and responses never authorize tools or refunds. Each result and audit event records provider, model, input/output tokens and an estimated `cost_microusd`, using default rates of $0.10/$0.50 per million input/output tokens. Override rates with the corresponding `*_INPUT_USD_PER_MILLION` and `*_OUTPUT_USD_PER_MILLION` variables. The demo and new agents default to mocks, so running them does not make paid calls. Rates checked against the [OpenAI API pricing table](https://developers.openai.com/api/docs/pricing) and [Claude Haiku 5.5 API pricing](https://platform.claude.com/docs/en/models/haiku-5-5/overview).
+`model.generate` supports ordered `openai` and `anthropic` providers as well as local `mock-primary` / `mock-backup`. Configure `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` only in the worker environment; the hosted API adapters use 15-second HTTP timeouts and optional local Ollama uses 120 seconds and responses never authorize tools or refunds. Each result and audit event records provider, model, input/output tokens and an estimated `cost_microusd`, using default rates of $0.10/$0.50 per million input/output tokens. Override rates with the corresponding `*_INPUT_USD_PER_MILLION` and `*_OUTPUT_USD_PER_MILLION` variables. The demo and new agents default to mocks, so running them does not make paid calls. Rates checked against the [OpenAI API pricing table](https://developers.openai.com/api/docs/pricing) and [Claude Haiku 5.5 API pricing](https://platform.claude.com/docs/en/models/haiku-5-5/overview).
 
 ## Run locally
 
@@ -65,6 +65,16 @@ python -m agentkernel.worker --id worker-a
 
 The API and workers use `data/agentkernel.db` by default. They must run from the same project directory and share the same database path. The API binds to localhost for development.
 
+## Bounded agent runs
+
+Use `GET /api/v1/tools` to inspect the registry. An owner submits a goal, tool names and a credit budget to `POST /api/v1/agents/{agent_id}/runs` with an idempotency key. Include `model.generate` and the requested tool capabilities in the agent version and configure tenant policies for each. Track, approve, cancel and replay execution through the existing run and approval endpoints.
+
+The loop defaults to eight model turns and a 120-second scheduling deadline, including time spent waiting for approval. A provider call already in progress follows its provider timeout. A goal sent to a configured model provider should contain only data approved for that provider. The published tools run locally, including simulated finance recording and a read-only MCP inspector with a pinned in-process transport. Agent runs do not dispatch through external EffectPlane bindings.
+
+Workflow arguments can reference a direct predecessor with `{"step":"inspect","field":"word_count"}`. Only declared scalar outputs with compatible types are eligible. The worker resolves them before creating an approval or claiming the dependent step.
+
+Interactive callers can save an expiring response-style preference through `PUT /api/v1/memory` with `{"style":"concise","ttl_seconds":86400}`. Opt in per run with `"use_memory":true`. Delete the preference with `DELETE /api/v1/memory` and an empty JSON body. Existing run records retain their original prompt for replay.
+
 ## EffectPlane Phase 4 extensions
 
 The offline OpenAPI drafter reads explicit `x-effectplane-*` extensions and returns contracts with `status="draft"`. It makes no model or network calls and cannot activate a contract. A person must review and approve a contract before runtime use.
@@ -82,17 +92,17 @@ python -m unittest discover -s tests -v
 node --check agentkernel/static/app.js
 python scripts/ui_check.py
 python scripts/demo.py
-python -m benchmarks.run_effect_benchmark --runs 150 --seed 17
 ```
 
 For tests requiring PostgreSQL, set `AGENTKERNEL_TEST_POSTGRES` to a disposable PostgreSQL database URL, then run:
 
 ```bash
-python -m unittest discover -s tests -p "test_effectplane*.py" -v
-python -m unittest discover -s tests -p "test_postgres.py" -v
+python -m unittest discover -s tests -v
+python scripts/demo.py
+python -m benchmarks.run_effect_benchmark --runs 150 --seed 17
 ```
 
-The PostgreSQL benchmark drives EffectPlane and stable-key simple retry code against the same local flaky ASGI server. The latest 100-run result confirmed all 100 effects with zero missing or duplicate effects for both strategies; EffectPlane reconciled 69 outcomes and had a higher local p95 (197 ms versus 9 ms). That result does not show a correctness advantage over this simple retry baseline or establish provider throughput. The separate chaos tests cover expired idempotency horizons and stale-worker fences. Results are in [benchmark_results.json](benchmarks/benchmark_results.json) and [benchmark_summary.md](benchmarks/benchmark_summary.md).
+The PostgreSQL benchmark drives EffectPlane and stable-key simple retry code against the same local flaky ASGI server. A historical 100-run result confirmed all 100 effects with zero missing or duplicate effects for both strategies; EffectPlane reconciled 69 outcomes and had a higher local p95 (197 ms versus 9 ms). That result does not show a correctness advantage over this simple retry baseline or establish provider throughput. The separate chaos tests cover expired idempotency horizons and stale-worker fences. Results are in [benchmark_results.json](benchmarks/benchmark_results.json) and [benchmark_summary.md](benchmarks/benchmark_summary.md).
 
 ## Project map
 
@@ -112,12 +122,30 @@ The PostgreSQL benchmark drives EffectPlane and stable-key simple retry code aga
 - The hosted single-service mode can run worker and reconciler in-process. The local Compose stack also supports separate API, worker, and reconciler containers; neither mode is a claim of multi-region or production scheduler guarantees.
 - Contract approval, tenant scope, current database state, and fencing remain runtime requirements. A drafted contract is never executable by itself.
 - PostgreSQL locking and trigger behavior must be verified on PostgreSQL; SQLite tests do not prove those guarantees.
-- Enterprise SSO/OIDC, distributed API-key rate limiting, production backup automation, external alert delivery, production-scale concurrency/load benchmarking, and a full visual screenshot/Lighthouse suite are not complete. The local Compose stack has a process-local API-key limit, daily dump job, Prometheus scrape, and a local Alertmanager receiver. The comparative benchmark uses a local flaky API; it is not a provider or production load test.
+- Login limits use a shared rolling 60-second window of 30 admissions per client and 30 per normalized organization and username. API credentials have a separate 120-per-minute limit per key. Run Uvicorn with `--no-proxy-headers` and set `TRUSTED_PROXY_CIDRS` only for reverse proxies you administer that append the actual peer. An empty list trusts the direct peer only. Hosts must synchronize clocks.
+- OIDC requires explicit issuer and subject provisioning. Browser sessions from SSO use HttpOnly cookies. Password sign-in still uses bearer sessions in tab storage. See [local OIDC](docs/oidc-local.md).
+- The local Compose stack supplies a daily dump job, Prometheus scrape and local Alertmanager receiver. Remote delivery, recovery objectives and independent security review remain deployment responsibilities.
+
+## Reviewer enrollment and credentials
+
+1. A signed-in owner submits a username to `POST /api/v1/members`. The response contains an invitation reference. Password fields are rejected.
+2. An independent administrator checks the tenant, proposed username and intended recipient against their own directory. Run `python -m agentkernel.invite REFERENCE` on the trusted host against the same database. For local Compose use `docker compose exec api python -m agentkernel.invite REFERENCE`. Deliver the printed one-use code directly to that reviewer through a private channel. It expires after 15 minutes. The initial invitation expires after 24 hours.
+3. The reviewer chooses **Accept invitation** on the sign-in screen or submits `invitation` and a new `password` to `POST /api/v1/auth/accept`. Existing approvers created through the old owner-password flow must enroll under a fresh username. Retire their old credentials and review outstanding approvals before resuming processing.
+
+The administrator controls delivery. A compromised directory, administrator or recipient can defeat human independence. The application cannot establish that two identities belong to different people.
+
+Owners can create expiring keys with `POST /api/v1/api-keys` and revoke them by ID. Available scopes are `read` and `write`. Key management, enrollment, approval decisions and EffectPlane writes require interactive sessions. A write key can initiate a refund within policy. Rotate previously issued keys after reviewing access.
+
+## Audit signing and refunds
+
+Provide the same randomly generated `AUDIT_SIGNING_KEY` of at least 32 characters to all writers before initializing a new signed tenant. Store it outside the database. The kernel and EffectPlane sign each tenant’s latest sequence and chain hash with HMAC-SHA256 in the append transaction. Without the key, fresh stores use hash linking alone. Existing signed chains reject appends when the key is missing or wrong. For an existing unsigned store, independently verify and archive the chain before a supervised initial anchor migration. Automatic trust of existing unsigned history is disabled. A database rollback that restores a previously valid signed head still requires an independently retained checkpoint for detection. The separate refund event table has no independent signature.
+
+PostgreSQL refund intake requires an owner. The API stores the requester and requires a different, enrolled approver for reviewed requests. Legacy requests without a recorded requester need manual review. The payment ceiling and approval threshold count all non-failed, non-rejected requests for that payment across all dates. The daily budget counts requests by UTC intake date. Any customer note requires human review. Unknown outcomes retain exposure. Cancellation returns 409 while an effect is unresolved. Recover through the original intent and key. Never create a replacement request solely because an outcome is uncertain.
+
+The local fake provider is shared across services. Stripe test payments must be succeeded USD PaymentIntents with `metadata.agentkernel_tenant` equal to the AgentKernel tenant ID. See [webhook setup](docs/runbooks/stripe-test-webhooks.md). Real-money operation is outside this release.
 
 For design details, start with the [architecture](docs/architecture.md), [threat model](docs/threat-model.md), [EffectPlane runtime guide](docs/effectplane-runtime.md), and [extension guide](docs/effectplane-extensions.md).
 
 The [refund quickstart](docs/refund-quickstart.md) documents the PostgreSQL API flow, policy defaults, Stripe test mode boundary and stable idempotency key requirements.
-
-Owners can create scoped API keys with `POST /api/v1/api-keys` (`read`, `write`, and/or `approvals:decide`), receive the bearer value once, and revoke by the returned `key_id` with `DELETE /api/v1/api-keys/{key_id}`. Only a SHA-256 digest is persisted. Keys expire after at most 90 days. This local implementation does not provide SSO/OIDC.
 
 Run the local system benchmark with `make benchmark`. It reads only `AGENTKERNEL_TEST_POSTGRES` from the process environment or `.env`, creates and drops a temporary schema, and sends requests only to the in-process chaos API. It does not call Stripe or model providers. Results are written to `benchmarks/benchmark_results.json` and `benchmarks/benchmark_summary.md`.

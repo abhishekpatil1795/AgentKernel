@@ -33,7 +33,7 @@ def main():
                 else:
                     raise RuntimeError("Local API did not become ready")
             subprocess.run(["node", "tests/ui-smoke.cjs"], cwd=root,
-                           env={**env, "BASE_URL": base}, check=True, timeout=90)
+                           env={**env, "BASE_URL": base, "TEST_PYTHON": sys.executable}, check=True, timeout=90)
         finally:
             for process in processes:
                 if process.poll() is None:

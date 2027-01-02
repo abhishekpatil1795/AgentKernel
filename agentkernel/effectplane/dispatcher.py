@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Mapping, Protocol
 
 import httpx
 
@@ -59,7 +59,10 @@ def classify_http_status(status_code: int, *, precondition_mode: str = "none") -
 
 def classify_transport_error(error: httpx.TransportError) -> OutcomeState:
     # These failures happen before the request can reach the provider.
-    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError)):
+    if isinstance(
+        error,
+        (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError),
+    ):
         return OutcomeState.REJECTED_NO_EFFECT
     # Read/write timeouts, protocol errors and mid-stream drops remain uncertain.
     return OutcomeState.INDETERMINATE
@@ -131,8 +134,15 @@ class EffectDispatcher:
             return DispatchResult(intent_id, OutcomeState.REJECTED_NO_EFFECT, None, None, evidence)
         except httpx.TransportError as exc:
             outcome = classify_transport_error(exc)
-            evidence = {"transport_error": type(exc).__name__, "message": str(exc)[:300]}
-            next_reconcile = self.ledger.clock.now() + timedelta(seconds=2) if outcome == OutcomeState.INDETERMINATE else None
+            evidence = {
+                "transport_error": type(exc).__name__,
+                "message": str(exc)[:300],
+            }
+            next_reconcile = (
+                self.ledger.clock.now() + timedelta(seconds=2)
+                if outcome == OutcomeState.INDETERMINATE
+                else None
+            )
             self.ledger.record_result(
                 tenant_id=tenant_id,
                 intent_id=intent_id,
@@ -150,8 +160,14 @@ class EffectDispatcher:
             evidence = {"response_body_sha256": hashlib.sha256(response.body).hexdigest()}
         headers = {key.lower(): value for key, value in (response.headers or {}).items()}
         etag = headers.get("etag")
-        outcome = classify_http_status(response.status_code, precondition_mode=contract.precondition_mode)
-        next_reconcile = self.ledger.clock.now() + timedelta(seconds=2) if outcome == OutcomeState.INDETERMINATE else None
+        outcome = classify_http_status(
+            response.status_code, precondition_mode=contract.precondition_mode
+        )
+        next_reconcile = (
+            self.ledger.clock.now() + timedelta(seconds=2)
+            if outcome == OutcomeState.INDETERMINATE
+            else None
+        )
         self.ledger.record_result(
             tenant_id=tenant_id,
             intent_id=intent_id,
