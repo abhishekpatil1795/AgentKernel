@@ -194,7 +194,7 @@ html, body { overflow-x: clip; }
 }
 
 :is(.home-action, .scene-switch button, .motion-control):active { transform: translateY(1px); }
-.motion-control:disabled { opacity: .9; cursor: default; }
+.motion-control:disabled { background: var(--disabled-bg); color: var(--disabled-ink); cursor: not-allowed; }
 @keyframes guide-enter { from { transform: translateY(7px); } to { transform: translateY(0); } }
 .page-enter .page-heading, .page-enter .workspace-guide { animation: guide-enter .25s var(--ease-out) both; }
 
