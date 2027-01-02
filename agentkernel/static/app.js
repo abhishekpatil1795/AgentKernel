@@ -469,6 +469,7 @@ function renderPage() {
   content.classList.toggle("page-enter", page !== renderedPage);
   content.innerHTML = render();
   renderedPage = page;
+  $("#app-screen").dataset.activePage = page;
 }
 
 function openDialog(title, content, wide = false) {

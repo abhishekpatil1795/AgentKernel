@@ -3,7 +3,8 @@
 ## Frontend refresh
 
 - Redesigned the homepage, sandbox entry, sign-in and workspace screens.
-- Added a shared brand mark, desert animation, contextual help and workflow templates.
+- Added a shared brand mark, animated workspace and site backgrounds, a high-contrast sidebar, contextual help and workflow templates.
+- New sandbox sessions start with zero agents and no background workers. Sample data is added on request.
 - Added a goal-based run form for eligible agents.
 
 

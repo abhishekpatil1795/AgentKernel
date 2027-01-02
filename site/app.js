@@ -219,7 +219,7 @@ const PAGE_HELP = {
   approvals: ["Decide whether a step can continue", "Open a pending item and check the action details. An eligible reviewer can approve or decline it.", "Why a separate reviewer?", "The person who started the work should not approve their own sensitive action."],
   policies: ["Put guardrails around each tool", "Allow a tool, block it, or ask a reviewer before it runs.", "When does a rule take effect?", "The workspace checks the current rule when preparing an action and again at the execution boundary."],
   audit: ["Look up a workspace decision", "Use the activity log to see when something changed and which run it belonged to.", "What is a record hash?", "It helps verify whether a record or its history has been altered."],
-  workers: ["Check whether runs can start", "Run services pick up queued steps. If none are reporting, ask the person who runs this workspace to check the service.", "What is a last check-in?", "It is the last time a run service reported to the workspace."],
+  workers: ["Check whether runs can start", "In this sandbox, the browser handles each simulated run directly.", "What is a last check-in?", "In a real workspace, this is when a run service last reported. The sandbox has no services to check in."],
   settings: ["Manage workspace access and credits", "Workspace owners can change the credit limit and manage available access options.", "What does reserved mean?", "Reserved credits are held for work in progress."],
   refunds: ["Follow a test refund", "Use a test payment and enter the amount in cents. Review its status here before taking further action.", "Why might a refund wait?", "Some requests need a separate approval or confirmation from the test provider."],
   effects: ["Check actions with an uncertain outcome", "Open the recorded action and review the available evidence before attempting another action.", "Why is the outcome uncertain?", "An external service may have received a request even when it did not return a response."]
@@ -273,7 +273,7 @@ function overview() {
       metric("Registered agents", d.agents, "⬡", "Immutable agent versions") +
       metric("Running executions", d.running, "▷", amount(d.queued) + " queued") +
       metric("Waiting for approval", d.waiting, "◇", "Human decision required") +
-      metric("Active workers", d.workers, "▦", "Worker registry") +
+      metric("Background workers", d.workers, "▦", "Runs happen in this tab") +
     "</div>";
   const states = [
     ["Completed", d.completed, "completed"], ["Running", d.running, "running"],
@@ -381,6 +381,7 @@ function renderPage() {
   content.classList.toggle("page-enter", page !== renderedPage);
   content.innerHTML = render();
   renderedPage = page;
+  $("#app-screen").dataset.activePage = page;
 }
 
 function openDialog(title, content, wide = false) {
@@ -531,11 +532,11 @@ function memberNew() {
     });
 }
 function demo() {
-  formDialog("Provision demo workflow",
+  formDialog("Set up a sample workflow",
     "This will create new immutable agent and workflow versions, explicitly set model.generate and document.inspect to allow, and finance.record to approval. Existing rules for these capabilities will change. This is synthetic local execution; no real financial transaction or model call occurs.",
     '<div class="steps">' + DEMO_NODES.map(n => '<div class="step"><div><strong class="mono">' + e(n.key) + '</strong><p>' + e(n.capability) + " · " + (n.depends_on.length ? "After " + e(n.depends_on.join(", ")) : "Root step") + "</p></div>" + status(n.capability === "finance.record" ? "approval" : "allow") + "</div>").join("") + "</div>" +
     '<fieldset class="spaced-fieldset"><legend>Confirmation</legend><label class="checkbox-label"><input type="checkbox" required name="confirm"><span>I authorize these three policy changes.</span></label></fieldset><p class="form-note">Provisioning uses multiple API operations. If one fails, earlier successful changes remain recorded.</p>',
-    "Provision demo", async () => {
+    "Set up sample", async () => {
       for (const cap of CAPABILITIES) await api("/policies/" + encodeURIComponent(cap), { method: "PUT", body: { effect: cap === "finance.record" ? "approval" : "allow" } });
       const agent = await api("/agents", { method:"POST", body:{name:"Synthetic invoice assistant", capabilities:CAPABILITIES, providers:PROVIDERS} });
       const flow = await api("/workflows", { method:"POST", body:{name:"Synthetic invoice review", agent_id:agent.id, nodes:DEMO_NODES} });

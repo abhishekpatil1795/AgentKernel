@@ -16,7 +16,23 @@
   --desert-line: #e6d6c459;
   --desert-shadow: #091f1d55;
   --transparent: transparent;
+  --rail-surface: #e9dcc9;
+  --rail-ink: #1c302b;
+  --rail-secondary: #3d463d;
+  --rail-selected: #213f38;
+  --rail-selected-ink: #fff3db;
+  --rail-hover: #f6ebdc;
+  --rail-focus: #65402a;
   --customer-gutter: clamp(1.25rem, 5vw, 4.75rem);
+}
+[data-theme="dark"] {
+  --rail-surface: #1c2926;
+  --rail-ink: #fff2da;
+  --rail-secondary: #d6ceb8;
+  --rail-selected: #edcfa4;
+  --rail-selected-ink: #1d2d27;
+  --rail-hover: #30423a;
+  --rail-focus: #ffe3b6;
 }
 html, body { overflow-x: clip; }
 :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
@@ -57,7 +73,6 @@ html, body { overflow-x: clip; }
 @keyframes desert-light { from { transform: translate(-6%, 2%) scale(.94); } to { transform: translate(8%, -4%) scale(1.13); } }
 @keyframes dune-drift { from { transform: translate(-4%, 2%) rotate(-8deg); } to { transform: translate(5%, -3%) rotate(-2deg); } }
 @keyframes arrive { from { opacity: .45; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes guide-signal { from { transform: translateX(-120%); } to { transform: translateX(400%); } }
 .motion-paused *, .motion-paused *::before, .motion-paused *::after { animation: none !important; }
 .home-nav, .home-footer { display: flex; gap: var(--space-md); align-items: center; justify-content: space-between; padding-block: 1.25rem; }
 .home-nav { border-bottom: 1px solid var(--desert-line); }
@@ -131,7 +146,15 @@ html, body { overflow-x: clip; }
 .app-shell .page-heading { align-items: end; }
 .app-shell .nav-item { min-height: 44px; }
 .app-shell .card { border-radius: .9rem; }
-.app-shell .sidebar { background: var(--panel-subtle); }
+.app-shell .sidebar { background: var(--rail-surface); color: var(--rail-ink); }
+.app-shell .sidebar .nav-section, .app-shell .sidebar .health small, .app-shell .sidebar .brand small {
+  color: var(--rail-secondary);
+}
+.app-shell .sidebar .nav-item { color: var(--rail-ink); font-weight: 650; }
+.app-shell .sidebar .nav-item:hover { color: var(--rail-ink); background: var(--rail-hover); }
+.app-shell .sidebar .nav-item.active { color: var(--rail-selected-ink); background: var(--rail-selected); }
+.app-shell .sidebar .nav-item.active::before { background: currentColor; }
+.app-shell .sidebar :focus-visible { outline-color: var(--rail-focus); }
 .app-shell .callout { background: var(--panel-subtle); }
 .app-shell .card-header h2 { font-size: 1.15rem; }
 .app-shell :is(.primary, .secondary):hover { transform: translateY(-1px); }
@@ -172,4 +195,59 @@ html, body { overflow-x: clip; }
 
 :is(.home-action, .scene-switch button, .motion-control):active { transform: translateY(1px); }
 .motion-control:disabled { opacity: .9; cursor: default; }
-.page-enter .page-heading, .page-enter .workspace-guide { animation: arrive .25s var(--ease-out) both; }
+@keyframes guide-enter { from { transform: translateY(7px); } to { transform: translateY(0); } }
+.page-enter .page-heading, .page-enter .workspace-guide { animation: guide-enter .25s var(--ease-out) both; }
+
+/* Keep the moving horizon behind work surfaces and limit the travel on dense pages. */
+html:not(.motion-ready) .dune-scene *, html:not(.motion-ready) .dune-scene::before {
+  animation: none;
+}
+.workspace-sky {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  opacity: .17;
+  background: linear-gradient(145deg, var(--transparent) 28%, var(--desert-sky));
+}
+.app-shell .main { position: relative; z-index: 0; isolation: isolate; }
+.app-shell .topbar { position: relative; }
+.app-shell[data-active-page="approvals"] .workspace-sky,
+.app-shell[data-active-page="policies"] .workspace-sky { opacity: .23; }
+.app-shell[data-active-page="runs"] .workspace-sky i:nth-child(2),
+.app-shell[data-active-page="audit"] .workspace-sky i:nth-child(2) { animation-duration: 34s; }
+.app-shell[data-active-page="agents"] .workspace-sky i:first-child,
+.app-shell[data-active-page="workflows"] .workspace-sky i:first-child { animation-duration: 15s; }
+.app-shell .sidebar { isolation: isolate; }
+.sidebar-wash {
+  position: absolute; inset: 0 0 auto; height: 14rem; z-index: -1;
+  pointer-events: none; overflow: clip; border-radius: 0 0 40% 12%;
+  background: radial-gradient(ellipse at 10% 5%, var(--desert-sand), var(--transparent) 68%);
+  opacity: .32;
+}
+.sidebar-wash::after {
+  content: ""; position: absolute; inset: -30%;
+  background: radial-gradient(ellipse at 20% 40%, var(--desert-glow), var(--transparent) 55%);
+  animation: desert-light 15s ease-in-out infinite alternate;
+}
+.app-shell .nav-item { position: relative; }
+.app-shell .nav-item::before {
+  content: ""; flex: 0 0 3px; height: 1.1rem; border-radius: var(--radius-pill);
+  background: var(--accent); transform: scaleY(.15); opacity: 0;
+  transition: transform .22s var(--ease-out), opacity .22s var(--ease-out);
+}
+.app-shell .nav-item:is(.active,:hover,:focus-visible)::before { transform: scaleY(1); opacity: 1; }
+.app-shell .nav-item[hidden] { display: none; }
+.app-shell .sidebar .brand, .app-shell .sidebar .brand-accent { color: var(--rail-ink); }
+.app-shell .sidebar .brand-mark { transition: transform .24s var(--ease-out); }
+.app-shell .sidebar .brand:hover .brand-mark { transform: rotate(-7deg); }
+.app-shell .workspace-card { animation: arrive .34s var(--ease-out) both; }
+.app-shell .workspace-motion { min-height: 44px; }
+dialog[open] { animation: arrive .23s var(--ease-out) both; }
+.reference-page { isolation: isolate; }
+.reference-page .dune-scene { position: fixed; opacity: .2; }
+.reference-page .limits-card { animation: arrive .35s var(--ease-out) both; }
+.reference-page .limits-card:nth-child(even) { animation-delay: .07s; }
+@media (max-width: 670px) {
+  .app-shell .topbar { flex-wrap: wrap; }
+  .app-shell .top-actions { flex-wrap: wrap; justify-content: flex-start; }
+}

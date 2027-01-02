@@ -12,8 +12,13 @@ const AgentKernelSandbox = (() => {
   const find=(items,key)=>items.find(x=>x.id===key)||fail("Record not found.",404);
   function log(w,kind,details={},run_id=null) {w.events.unshift({seq: (w.events[0]?.seq||0)+1,kind,time:now(),run_id,details,hash:"demo-"+id()});if(w.events.length>500)w.events.pop();}
   function create(org,user){return {id:id(),org,members:[{username:user,role:"owner"}],agents:[],workflows:[],runs:[],approvals:[],policies:[],events:[],budget:{limit:1000,spent:0,reserved:0},requests:[]};}
-  const nodes=[{key:"inspect",capability:"document.inspect",args:{text:"Fictional invoice INV-001"},depends_on:[]},{key:"summarize",capability:"model.generate",args:{prompt:"Summarize fictional invoice"},depends_on:["inspect"]},{key:"record",capability:"finance.record",args:{reference:"INV-001",amount:100},depends_on:["summarize"]}];
-  function seed(){const w=create("demo","owner");w.members.push({username:"approver",role:"approver"});const a={id:id(),name:"Invoice review assistant",version:1,capabilities:caps,providers:["mock-primary","mock-backup"]};w.agents.push(a);w.workflows.push({id:id(),name:"Governed invoice review",version:1,agent_id:a.id,nodes});w.policies=caps.map(capability=>({capability,effect:capability==="finance.record"?"approval":"allow"}));log(w,"sandbox.initialized",{mode:"simulation"});db.workspaces.push(w);save();}
+  function seed() {
+    const workspace = create("demo", "owner");
+    workspace.members.push({username:"approver",role:"approver"});
+    log(workspace,"sandbox.initialized",{mode:"simulation"});
+    db.workspaces.push(workspace);
+    save();
+  }
   if(!db.workspaces.some(w=>w.org==="demo"))seed();
   function identity(s){const w=db.workspaces.find(w=>w.id===s?.tenant_id&&w.org===s?.organization);const m=w?.members.find(m=>m.username===s?.username&&m.role===s?.role);return w&&m?{w,m}:null;}
   function valid(s){return !!identity(s);}
@@ -50,8 +55,8 @@ const AgentKernelSandbox = (() => {
     const {w,m}=ident, owner=m.role==="owner";const requireOwner=()=>{if(!owner)fail("Demo owner role required.",403);};
     let result;
     if(method==="GET"){
-      if(res==="dashboard")result={agents:w.agents.length,running:0,queued:0,waiting:w.runs.filter(x=>x.status==="waiting_approval").length,workers:2,completed:w.runs.filter(x=>x.status==="completed").length,failed:w.runs.filter(x=>x.status==="failed").length,blocked:w.runs.filter(x=>x.status==="blocked").length,budget:w.budget.limit,spent:w.budget.spent,reserved:0};
-      else if(res==="workers")result=[{id:"sim-worker-a",status:"simulated",last_seen:now()},{id:"sim-worker-b",status:"simulated",last_seen:now()}];
+      if(res==="dashboard")result={agents:w.agents.length,running:0,queued:0,waiting:w.runs.filter(x=>x.status==="waiting_approval").length,workers:0,completed:w.runs.filter(x=>x.status==="completed").length,failed:w.runs.filter(x=>x.status==="failed").length,blocked:w.runs.filter(x=>x.status==="blocked").length,budget:w.budget.limit,spent:w.budget.spent,reserved:0};
+      else if(res==="workers")result=[];
       else if(res==="budgets")result=w.budget;
       else if(res==="audit-events")result=w.events;
       else if(res==="runs"&&key){const r=find(w.runs,key);result=action==="replay"?w.events.filter(e=>e.run_id===r.id).slice().reverse():r;}

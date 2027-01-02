@@ -9,12 +9,14 @@
   <meta name="description" content="What AgentKernel currently does, what it does not do, and what must be verified before production use.">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./customer.css">
+  <script src="./motion.js" defer></script>
 </head>
-<body>
+<body class="reference-page">
+  <div class="dune-scene" aria-hidden="true"><i></i><i></i><i></i></div>
   <main class="limits">
     <nav class="limits-nav" aria-label="Page navigation">
       <div class="brand"><img class="brand-mark" src="./brand-mark.svg" alt=""><span>Agent<span class="brand-accent">Kernel</span><small>Product limits</small></span></div>
-      <div class="page-actions"><button class="icon-button" id="theme-toggle" type="button" aria-pressed="false">Use dark theme</button><a class="secondary" href="./sandbox.html">Open browser sandbox</a></div>
+      <div class="page-actions"><button type="button" class="icon-button" data-motion-control>Pause motion</button><button class="icon-button" id="theme-toggle" type="button" aria-pressed="false">Use dark theme</button><a class="secondary" href="./sandbox.html">Open browser sandbox</a></div>
     </nav>
     <p class="status status-pending">Reference implementation · not a refund service</p>
     <h1>Know what is real before you connect a business.</h1>
