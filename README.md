@@ -4,7 +4,7 @@ AgentKernel is a Python control plane for building and running governed AI agent
 
 **EffectPlane** adds durable tracking for external actions that may time out or return an uncertain result. It records intent before dispatch, keeps evidence, and reconciles uncertain outcomes instead of blindly repeating a write.
 
-[Hosted demo](https://agentkernel-cloud-demo.onrender.com/) · [Browser sandbox](https://abhishekpatil1795.github.io/AgentKernel/) · [Architecture](docs/architecture.md) · [EffectPlane runtime](docs/effectplane-runtime.md) · [CI](https://github.com/abhishekpatil1795/AgentKernel/actions)
+[Hosted demo](https://agentkernel-cloud-demo.onrender.com/) · [Browser sandbox](https://abhishekpatil1795.github.io/AgentKernel/sandbox.html) · [Architecture](docs/architecture.md) · [EffectPlane runtime](docs/effectplane-runtime.md) · [CI](https://github.com/abhishekpatil1795/AgentKernel/actions)
 
 > AgentKernel is a reference project. The built-in tools use synthetic data. The demo does not make real model calls, send email, or move money. EffectPlane's outbound adapter is opt-in and must be configured with reviewed contracts and fixed routes.
 
@@ -39,7 +39,16 @@ EffectPlane reduces duplicate effects under the tested contract and failure assu
 
 Open the [AgentKernel hosted demo](https://agentkernel-cloud-demo.onrender.com/) to create a fictional workspace, start the synthetic workflow, and inspect its approval and audit history. The service may sleep when idle. Use fictional data and a unique demo password.
 
-The [browser sandbox](https://abhishekpatil1795.github.io/AgentKernel/) is separate from the backend. It uses fictional records in the browser and is not real authentication.
+The [browser sandbox](https://abhishekpatil1795.github.io/AgentKernel/sandbox.html) is separate from the backend. It uses fictional records in the browser and is not real authentication.
+
+### First workspace
+
+1. Create a workspace or accept an invitation.
+2. Under **Agents**, choose the tools your AI helper may use. Under **Rules**, choose which tools need a reviewer.
+3. Under **Workflows**, choose a sample template. Use **Start with a goal** for an eligible agent.
+4. Use **Approvals** to review a step, **Run history** to see what happened, and **Activity log** to look up decisions.
+
+The [public home](https://abhishekpatil1795.github.io/AgentKernel/) shows an interactive example. The browser sandbox offers demo owner and reviewer entry. The sign-in page and the public home share a new mark, an animated desert background, and pause controls.
 
 ### Model providers
 
